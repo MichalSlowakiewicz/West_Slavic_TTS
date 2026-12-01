@@ -19,7 +19,7 @@ A modular, language-agnostic low-resource **West-Slavic Text-to-Speech (TTS)** a
 
 - **Interactive Audio Showcase (Ground Truth vs. Baseline vs. Fine-tuned v1):** [docs/index.html](docs/index.html) *(GitHub Pages: `https://michalslowakiewicz.github.io/West_Slavic_TTS/`)*
 - **Stage 1 (Active Pilot):** Upper Sorbian (`hsb`) on [`Korla/nahrawanja-tts`](https://huggingface.co/datasets/Korla/nahrawanja-tts) (963 curated 24 kHz clips: 833 train / 50 val / 80 strict hold-out test).
-- **Stage 2 (Flagship Roadmap):** Silesian (`szl`, ślabikŏrz orthography: `ã, ŏ, ō, ô, õ`) + zero-shot voice-cloning Speech-to-Speech (`faster-whisper` PL → `NASK-PIB/translategemma-4b-it-pol-szl-qlora` → F5-TTS).
+
 
 ---
 
