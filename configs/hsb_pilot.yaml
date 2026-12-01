@@ -81,8 +81,8 @@ training:
   num_warmup_updates: 200
   epochs: 50
   max_steps: null
-  save_per_updates: 500
-  eval_per_updates: 500
+  save_per_updates: 1000
+  eval_per_updates: 1000
   use_ema_after_updates: 2000
   workdir: /content/work
   wandb_project: west-slavic-tts

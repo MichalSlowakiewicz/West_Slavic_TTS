@@ -133,6 +133,7 @@ def build_finetune_command(
     finetune_script: Path,
     pretrain_ckpt: Path,
     use_accelerate: bool = True,
+    wandb_active: bool | None = None,
 ) -> list[str]:
     """Build the F5-TTS fine-tuning CLI command optimized for single NVIDIA L4/T4 GPU."""
     tr = cfg.training
@@ -153,6 +154,7 @@ def build_finetune_command(
         cmd.extend([sys.executable, str(finetune_script)])
 
     tokenizer_mode = "custom" if cfg.model.extend_vocab else "char"
+    enable_wandb = tr.wandb_enabled if wandb_active is None else wandb_active
 
     cmd.extend(
         [
@@ -184,7 +186,7 @@ def build_finetune_command(
             "--log_samples",
         ]
     )
-    if tr.wandb_enabled:
+    if enable_wandb:
         cmd.extend(["--logger", "wandb"])
     if cfg.model.extend_vocab:
         cmd.extend(["--tokenizer_path", str(paths.extended_vocab_path)])
@@ -317,28 +319,115 @@ def restore_checkpoints_from_hub(
     return True
 
 
+def _strip_optimizer_state_fp32(src_ckpt: Path, dst_ckpt: Path) -> Path:
+    """Drop optimizer/scheduler buffers from intermediate `.pt` without altering any weights.
+
+    Keeps BOTH `model_state_dict` (for early `use_ema=False` eval) and
+    `ema_model_state_dict` (for `use_ema=True` eval) in exact original FP32 precision
+    (~2.7 GB vs ~5.4 GB), so inference output is 100% bit-for-bit identical.
+    """
+    if src_ckpt.suffix.lower() == ".safetensors":
+        shutil.copy2(src_ckpt, dst_ckpt)
+        return dst_ckpt
+
+    import torch
+
+    payload = torch.load(str(src_ckpt), map_location="cpu", weights_only=False)
+    if not isinstance(payload, dict):
+        shutil.copy2(src_ckpt, dst_ckpt)
+        return dst_ckpt
+
+    stripped = {
+        key: val
+        for key, val in payload.items()
+        if key not in {"optimizer_state_dict", "scheduler_state_dict"}
+    }
+    torch.save(stripped, str(dst_ckpt))
+    return dst_ckpt
+
+
+def select_checkpoints_for_upload(
+    ckpt_dir: Path,
+    keep_last_n: int = 3,
+) -> list[Path]:
+    """Select trained checkpoints to upload, excluding redundant `pretrained_*` base copies."""
+    if not ckpt_dir.is_dir():
+        return []
+
+    model_last: list[Path] = []
+    numbered: list[Path] = []
+    for path in sorted(ckpt_dir.iterdir()):
+        if not path.is_file():
+            continue
+        if path.suffix.lower() not in {".pt", ".pth", ".safetensors"}:
+            continue
+        if path.name.startswith("pretrained_"):
+            continue
+        if path.name in {"model_last.pt", "model_last.safetensors"}:
+            model_last.append(path)
+        else:
+            numbered.append(path)
+
+    # Sort numbered checkpoints by numeric step if present (e.g. model_1000.pt), else mtime
+    def _sort_key(p: Path) -> tuple[int, float]:
+        digits = "".join(ch for ch in p.stem if ch.isdigit())
+        return (int(digits) if digits else 0, p.stat().st_mtime)
+
+    numbered.sort(key=_sort_key)
+    selected_numbered = numbered[-keep_last_n:] if keep_last_n > 0 else []
+    return selected_numbered + model_last
+
+
 def push_checkpoints_to_hub(
     cfg: ExperimentConfig,
     paths: TrainerPaths,
     checkpoint_repo_id: str | None = None,
     private: bool = True,
-    commit_message: str = "Sync F5-TTS checkpoints and extended vocab",
+    commit_message: str = "Sync F5-TTS checkpoints (full model_last + lossless intermediates)",
+    strip_intermediate_optimizer: bool = True,
+    keep_last_n: int = 3,
 ) -> str | None:
-    """Push local SSD checkpoints, extended vocab.txt, and run metadata to HF Hub."""
+    """Stage checkpoints + vocab.txt + run_metadata.json and push to HF Hub.
+
+    - `model_last.pt` is uploaded 100% untouched (full FP32 + AdamW optimizer for lossless resume).
+    - Intermediate checkpoints (`model_1000.pt`, etc.) drop only dead optimizer buffers while
+      keeping exact native FP32 `model_state_dict` and `ema_model_state_dict` (~2.7 GB each).
+    - Redundant `pretrained_*` base copies are never re-uploaded.
+    """
     repo_id = checkpoint_repo_id or cfg.model.checkpoint_hf_repo
     if not repo_id:
         return None
 
-    stage_dir = paths.ckpt_dir
+    stage_dir = paths.root / "hf_upload_stage"
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
     stage_dir.mkdir(parents=True, exist_ok=True)
+
     if paths.extended_vocab_path.is_file():
         shutil.copy2(paths.extended_vocab_path, stage_dir / "vocab.txt")
+
+    selected_ckpts = select_checkpoints_for_upload(paths.ckpt_dir, keep_last_n=keep_last_n)
+    for src in selected_ckpts:
+        dst = stage_dir / src.name
+        is_last = src.name in {"model_last.pt", "model_last.safetensors"}
+        if not is_last and strip_intermediate_optimizer and src.suffix.lower() in {".pt", ".pth"}:
+            print(
+                f"[trainer_wrapper] Stripping optimizer state (lossless FP32): {src.name}",
+                flush=True,
+            )
+            _strip_optimizer_state_fp32(src, dst)
+        else:
+            print(f"[trainer_wrapper] Staging full checkpoint: {src.name}", flush=True)
+            shutil.copy2(src, dst)
 
     metadata = {
         "experiment_name": cfg.experiment_name,
         "language": cfg.text.language,
         "base_model_name": cfg.model.base_model_name,
         "use_ema_after_updates": cfg.training.use_ema_after_updates,
+        "full_resumable_model_last": True,
+        "intermediate_optimizer_stripped": strip_intermediate_optimizer,
+        "uploaded_checkpoints": [p.name for p in selected_ckpts],
         "early_checkpoint_note": (
             "Evaluate early checkpoints (< use_ema_after_updates) with use_ema=False."
         ),
@@ -349,6 +438,17 @@ def push_checkpoints_to_hub(
         encoding="utf-8",
     )
 
+    staged_files = sorted(p for p in stage_dir.iterdir() if p.is_file())
+    total_gb = sum(p.stat().st_size for p in staged_files) / (1024**3)
+    file_summary = ", ".join(
+        f"{p.name} ({p.stat().st_size / (1024**2):.1f} MB)" for p in staged_files
+    )
+    print(
+        f"[trainer_wrapper] Uploading {len(staged_files)} files ({total_gb:.2f} GB) "
+        f"to HF Hub '{repo_id}': {file_summary}",
+        flush=True,
+    )
+
     api = HfApi()
     api.create_repo(repo_id=repo_id, repo_type="model", private=private, exist_ok=True)
     api.upload_folder(
@@ -357,6 +457,7 @@ def push_checkpoints_to_hub(
         folder_path=str(stage_dir),
         commit_message=commit_message,
     )
+    print(f"[trainer_wrapper] Upload complete: https://huggingface.co/{repo_id}", flush=True)
     return f"https://huggingface.co/{repo_id}"
 
 
@@ -457,18 +558,29 @@ def run_training(
     # 5. Wire F5-TTS runtime dirs and launch training with guaranteed HF checkpoint push
     wire_f5_runtime_directories(cfg, paths)
     finetune_script = resolve_f5_script("train/finetune_cli.py")
+
+    wandb_active = cfg.training.wandb_enabled
+    env = os.environ.copy()
+    env.setdefault("WANDB_PROJECT", cfg.training.wandb_project)
+    env.setdefault("PYTHONUTF8", "1")
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    if wandb_active and not env.get("WANDB_API_KEY"):
+        print(
+            "[trainer_wrapper] WARNING: wandb_enabled=True in config, but WANDB_API_KEY is not "
+            "set. Disabling W&B logging to avoid an interactive login hang on headless Colab.",
+            flush=True,
+        )
+        wandb_active = False
+        env["WANDB_MODE"] = "disabled"
+
     finetune_cmd = build_finetune_command(
         cfg=cfg,
         paths=paths,
         finetune_script=finetune_script,
         pretrain_ckpt=pretrain_ckpt,
+        wandb_active=wandb_active,
     )
     summary["finetune_command"] = finetune_cmd
-
-    env = os.environ.copy()
-    env.setdefault("WANDB_PROJECT", cfg.training.wandb_project)
-    env.setdefault("PYTHONUTF8", "1")
-    env.setdefault("PYTHONUNBUFFERED", "1")
 
     try:
         _run_streaming(finetune_cmd, env=env)

@@ -10,6 +10,7 @@ from wstts.model.trainer_wrapper import (
     build_finetune_command,
     build_prepare_arrow_command,
     run_training,
+    select_checkpoints_for_upload,
     sync_prepared_dataset_to_ssd,
 )
 
@@ -96,4 +97,37 @@ def test_sync_prepared_slices_and_absolutizes_metadata_for_sanity(tmp_path: Path
     first_audio = Path(abs_lines[1].split("|")[0])
     assert first_audio.is_absolute()
     assert first_audio.name == "korla_000.wav"
+
+
+def test_select_checkpoints_skips_pretrained_and_keeps_last_n(tmp_path: Path) -> None:
+    ckpt_dir = tmp_path / "ckpts"
+    ckpt_dir.mkdir()
+    for name in (
+        "pretrained_model_extended.safetensors",
+        "model_500.pt",
+        "model_1000.pt",
+        "model_2000.pt",
+        "model_3000.pt",
+        "model_last.pt",
+    ):
+        (ckpt_dir / name).write_bytes(b"stub")
+
+    selected = [p.name for p in select_checkpoints_for_upload(ckpt_dir, keep_last_n=3)]
+    assert "pretrained_model_extended.safetensors" not in selected
+    assert "model_500.pt" not in selected
+    assert selected == ["model_1000.pt", "model_2000.pt", "model_3000.pt", "model_last.pt"]
+
+
+def test_wandb_active_override_disables_logger_when_key_missing(tmp_path: Path) -> None:
+    cfg = load_config(CONFIG_DIR / "hsb_pilot.yaml")
+    paths = TrainerPaths.from_config(cfg, workdir_override=tmp_path)
+    cmd = build_finetune_command(
+        cfg=cfg,
+        paths=paths,
+        finetune_script=Path("finetune_cli.py"),
+        pretrain_ckpt=paths.extended_ckpt_path,
+        wandb_active=False,
+    )
+    assert "--logger" not in cmd
+    assert cmd[cmd.index("--save_per_updates") + 1] == "1000"
 

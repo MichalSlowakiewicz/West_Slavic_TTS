@@ -136,7 +136,7 @@ class AcousticMetricsEvaluator:
         return self._spk_extractor, self._spk_model
 
     def score_utmos(self, audio_path: str | Path) -> float | None:
-        """Predict UTMOS naturalness score (1-5) for a WAV clip."""
+        """Predict UTMOS naturalness score (1-5) for a WAV clip (graceful None on hub error)."""
         if not self.enable_utmos:
             return None
         import torch
@@ -145,11 +145,16 @@ class AcousticMetricsEvaluator:
         audio_16k = resample_audio(audio, orig_sr=sr, target_sr=16000)
         if audio_16k.size == 0:
             return None
-        model = self._load_utmos()
-        wav_tensor = torch.from_numpy(audio_16k).unsqueeze(0).to(self._get_device())
-        with torch.no_grad():
-            score = model(wav_tensor, 16000)
-        return round(float(score.squeeze().item()), 4)
+        try:
+            model = self._load_utmos()
+            wav_tensor = torch.from_numpy(audio_16k).unsqueeze(0).to(self._get_device())
+            with torch.no_grad():
+                score = model(wav_tensor, 16000)
+            return round(float(score.squeeze().item()), 4)
+        except Exception as exc:
+            print(f"[acoustic_metrics] Warning: UTMOS unavailable ({exc}); skipping.", flush=True)
+            self.enable_utmos = False
+            return None
 
     def extract_speaker_embedding(self, audio_path: str | Path) -> NDArray[np.float32]:
         """Extract L2-normalized WavLM speaker embedding from a WAV clip."""
