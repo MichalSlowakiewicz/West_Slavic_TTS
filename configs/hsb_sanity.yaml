@@ -76,13 +76,13 @@ training:
   precision: fp16
   batch_size_type: frame
   batch_size_per_gpu: 1600
-  grad_accumulation_steps: 2
+  grad_accumulation_steps: 1
   learning_rate: 1.0e-5
-  num_warmup_updates: 50
-  epochs: 30
+  num_warmup_updates: 30
+  epochs: 50
   max_steps: 500
-  save_per_updates: 250
-  eval_per_updates: 250
+  save_per_updates: 100
+  eval_per_updates: 100
   use_ema_after_updates: 999999
   workdir: /content/work
   wandb_project: west-slavic-tts

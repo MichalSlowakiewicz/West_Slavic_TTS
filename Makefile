@@ -26,13 +26,13 @@ prep-hsb:
 	uv run python -m wstts.data.prepare_f5 --config $(CONFIG) --output-dir $(PREPARED_DIR)
 
 colab-sanity:
-	colab run --gpu T4 scripts/remote_sanity.py -- --config $(SANITY_CONFIG) $(if $(REPO_URL),--repo-url $(REPO_URL),) $(if $(CKPT_HF_REPO),--checkpoint-hf-repo $(CKPT_HF_REPO),)
+	colab run --gpu T4 --timeout 0 scripts/remote_sanity.py --config $(SANITY_CONFIG) $(if $(REPO_URL),--repo-url $(REPO_URL),) $(if $(DATASET_HF_REPO),--dataset-hf-repo $(DATASET_HF_REPO),) $(if $(CKPT_HF_REPO),--checkpoint-hf-repo $(CKPT_HF_REPO),)
 
 colab-train:
-	colab run --gpu L4 scripts/remote_train.py -- --config $(CONFIG) $(if $(REPO_URL),--repo-url $(REPO_URL),) $(if $(DATASET_HF_REPO),--dataset-hf-repo $(DATASET_HF_REPO),) $(if $(CKPT_HF_REPO),--checkpoint-hf-repo $(CKPT_HF_REPO),)
+	colab run --gpu L4 --timeout 0 scripts/remote_train.py --config $(CONFIG) $(if $(REPO_URL),--repo-url $(REPO_URL),) $(if $(DATASET_HF_REPO),--dataset-hf-repo $(DATASET_HF_REPO),) $(if $(CKPT_HF_REPO),--checkpoint-hf-repo $(CKPT_HF_REPO),)
 
 colab-eval:
-	colab run --gpu L4 scripts/remote_eval.py -- --config $(CONFIG) $(if $(REPO_URL),--repo-url $(REPO_URL),) $(if $(DATASET_HF_REPO),--dataset-hf-repo $(DATASET_HF_REPO),) $(if $(CKPT_HF_REPO),--checkpoint-hf-repo $(CKPT_HF_REPO),)
+	colab run --gpu L4 --timeout 0 scripts/remote_eval.py --config $(CONFIG) $(if $(REPO_URL),--repo-url $(REPO_URL),) $(if $(DATASET_HF_REPO),--dataset-hf-repo $(DATASET_HF_REPO),) $(if $(CKPT_HF_REPO),--checkpoint-hf-repo $(CKPT_HF_REPO),)
 
 SYNTH_DIR ?= reports/synth_test
 ASR_JSON ?= reports/roundtrip_asr.json

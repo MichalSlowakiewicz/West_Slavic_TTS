@@ -5,8 +5,10 @@ Self-contained so `colab run --gpu T4 scripts/remote_sanity.py` works on a fresh
 without needing sibling files uploaded alongside the script.
 
 Intended invocation:
-    colab run --gpu T4 scripts/remote_sanity.py -- \
-        --repo-url https://github.com/<user>/west-slavic-tts.git \
+    colab run --gpu T4 --timeout 0 --env "HF_TOKEN=$env:HF_TOKEN" \
+        scripts/remote_sanity.py \
+        --repo-url https://github.com/<user>/West_Slavic_TTS.git \
+        --dataset-hf-repo <user>/hsb-f5-prepared \
         --checkpoint-hf-repo <user>/hsb-f5-sanity
 """
 
@@ -46,7 +48,7 @@ def check_gpu_or_fail(allow_cpu: bool = False) -> None:
         ) from exc
 
 
-def bootstrap_repository(repo_url: str | None, branch: str, workdir: Path) -> Path:
+def bootstrap_repository(repo_url: str | None, branch: str | None, workdir: Path) -> Path:
     """Clone or reuse repository on local Colab SSD and install [train] dependencies."""
     if (Path.cwd() / "pyproject.toml").is_file() and (Path.cwd() / "src" / "wstts").is_dir():
         repo_dir = Path.cwd()
@@ -60,13 +62,20 @@ def bootstrap_repository(repo_url: str | None, branch: str, workdir: Path) -> Pa
         repo_dir = workdir / "repo"
         workdir.mkdir(parents=True, exist_ok=True)
         if (repo_dir / ".git").is_dir():
-            _run(["git", "fetch", "origin", branch], cwd=repo_dir)
-            _run(["git", "checkout", branch], cwd=repo_dir)
-            _run(["git", "pull", "--ff-only", "origin", branch], cwd=repo_dir)
+            if branch:
+                _run(["git", "fetch", "origin", branch], cwd=repo_dir)
+                _run(["git", "checkout", branch], cwd=repo_dir)
+                _run(["git", "pull", "--ff-only", "origin", branch], cwd=repo_dir)
+            else:
+                _run(["git", "pull", "--ff-only"], cwd=repo_dir)
         else:
-            _run(["git", "clone", "--depth", "1", "--branch", branch, url, str(repo_dir)])
+            clone_cmd = ["git", "clone", "--depth", "1"]
+            if branch:
+                clone_cmd.extend(["--branch", branch])
+            clone_cmd.extend([url, str(repo_dir)])
+            _run(clone_cmd)
 
-    _run([sys.executable, "-m", "pip", "install", "-q", "-e", ".[train]"], cwd=repo_dir)
+    _run([sys.executable, "-m", "pip", "install", "-e", ".[train]"], cwd=repo_dir)
     return repo_dir
 
 
@@ -76,7 +85,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--config", default="configs/hsb_sanity.yaml")
     parser.add_argument("--repo-url", default=None)
-    parser.add_argument("--branch", default="main")
+    parser.add_argument(
+        "--branch",
+        default=None,
+        help="Optional git branch (defaults to repository's default branch, e.g. master/main)",
+    )
     parser.add_argument("--workdir", default=str(DEFAULT_WORKDIR))
     parser.add_argument("--dataset-hf-repo", default=None)
     parser.add_argument("--checkpoint-hf-repo", default=None)
@@ -91,6 +104,8 @@ def main(argv: list[str] | None = None) -> int:
     workdir = Path(args.workdir)
 
     try:
+        hf_state = "set" if os.environ.get("HF_TOKEN") else "MISSING"
+        print(f"[remote_sanity] Auth env: HF_TOKEN={hf_state}", flush=True)
         check_gpu_or_fail(allow_cpu=args.dry_run)
         if args.skip_install or args.dry_run:
             repo_dir = Path.cwd()

@@ -169,6 +169,21 @@ def build_finetune_command(
     return cmd
 
 
+def _slice_metadata_for_max_samples(metadata_csv: Path, max_samples: int) -> int:
+    """Deterministically trim metadata.csv to `max_samples` rows (e.g. 20-clip sanity overfit)."""
+    lines = [line for line in metadata_csv.read_text(encoding="utf-8").splitlines() if line.strip()]
+    if not lines:
+        return 0
+    has_header = lines[0].lower().startswith("audio_file|")
+    header = [lines[0]] if has_header else []
+    body = lines[1:] if has_header else lines
+    if len(body) <= max_samples:
+        return len(body)
+    trimmed = body[:max_samples]
+    metadata_csv.write_text("\n".join(header + trimmed) + "\n", encoding="utf-8")
+    return len(trimmed)
+
+
 def sync_prepared_dataset_to_ssd(
     cfg: ExperimentConfig,
     paths: TrainerPaths,
@@ -182,6 +197,10 @@ def sync_prepared_dataset_to_ssd(
             raise FileNotFoundError(f"Prepared metadata.csv missing in {src}")
         if src.resolve() != paths.prepared_data_dir.resolve():
             shutil.copytree(src, paths.prepared_data_dir, dirs_exist_ok=True)
+        if cfg.training.max_samples is not None:
+            _slice_metadata_for_max_samples(
+                paths.prepared_data_dir / "metadata.csv", cfg.training.max_samples
+            )
         return paths.prepared_data_dir
 
     hf_repo = dataset_hf_repo or cfg.dataset.target_hf_repo_id
@@ -192,6 +211,10 @@ def sync_prepared_dataset_to_ssd(
             local_dir=str(paths.prepared_data_dir),
         )
         if (paths.prepared_data_dir / "metadata.csv").is_file():
+            if cfg.training.max_samples is not None:
+                _slice_metadata_for_max_samples(
+                    paths.prepared_data_dir / "metadata.csv", cfg.training.max_samples
+                )
             return paths.prepared_data_dir
 
     # Fallback: download only configured speaker folders directly to Colab SSD and prepare in place

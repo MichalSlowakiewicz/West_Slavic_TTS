@@ -10,6 +10,7 @@ from wstts.model.trainer_wrapper import (
     build_finetune_command,
     build_prepare_arrow_command,
     run_training,
+    sync_prepared_dataset_to_ssd,
 )
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "configs"
@@ -35,6 +36,8 @@ def test_build_finetune_command_hsb_pilot_l4(tmp_path: Path) -> None:
     assert "--batch_size_type" in cmd
     assert cmd[cmd.index("--batch_size_type") + 1] == "frame"
     assert cmd[cmd.index("--batch_size_per_gpu") + 1] == "3200"
+    assert cmd[cmd.index("--grad_accumulation_steps") + 1] == "2"
+    assert cmd[cmd.index("--num_warmup_updates") + 1] == "200"
     assert cmd[cmd.index("--learning_rate") + 1] == "1e-05"
     assert cmd[cmd.index("--tokenizer") + 1] == "custom"
     assert cmd[cmd.index("--tokenizer_path") + 1] == str(paths.extended_vocab_path)
@@ -54,7 +57,8 @@ def test_build_finetune_command_hsb_sanity_t4(tmp_path: Path) -> None:
     )
     assert cmd[cmd.index("--mixed_precision") + 1] == "fp16"
     assert cmd[cmd.index("--batch_size_per_gpu") + 1] == "1600"
-    assert cmd[cmd.index("--grad_accumulation_steps") + 1] == "2"
+    assert cmd[cmd.index("--grad_accumulation_steps") + 1] == "1"
+    assert cmd[cmd.index("--save_per_updates") + 1] == "100"
     assert cmd[cmd.index("--logger") + 1] == "none"
 
 
@@ -72,3 +76,19 @@ def test_prepare_arrow_cmd_and_dry_run(tmp_path: Path) -> None:
     assert summary["dry_run"] is True
     assert summary["experiment_name"] == "hsb_pilot_f5_l4"
     assert "--finetune" in summary["finetune_command"]
+
+
+def test_sync_prepared_slices_metadata_for_sanity_max_samples(tmp_path: Path) -> None:
+    cfg = load_config(CONFIG_DIR / "hsb_sanity.yaml")
+    src_dir = tmp_path / "full_prepared"
+    src_dir.mkdir(parents=True)
+    rows = ["audio_file|text"] + [f"wavs/korla_{i:03d}.wav|Tekst {i}." for i in range(50)]
+    (src_dir / "metadata.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    paths = TrainerPaths.from_config(cfg, workdir_override=tmp_path / "work")
+    paths.ensure_dirs()
+    out_dir = sync_prepared_dataset_to_ssd(cfg=cfg, paths=paths, local_prepared_dir=src_dir)
+    sliced = (out_dir / "metadata.csv").read_text(encoding="utf-8").splitlines()
+    assert sliced[0] == "audio_file|text"
+    assert len(sliced) == 21  # header + 20 sanity samples
+
