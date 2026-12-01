@@ -70,7 +70,7 @@ def test_prepare_arrow_cmd_and_dry_run(tmp_path: Path) -> None:
         prepared_data_dir=paths.prepared_data_dir,
         f5_data_dir=paths.f5_data_dir,
     )
-    assert prep_cmd[2].endswith("metadata.csv")
+    assert prep_cmd[2].endswith("metadata_abs.csv")
     assert prep_cmd[-1] == "--pretrain"
     assert "--tokenizer" not in prep_cmd
 
@@ -80,7 +80,7 @@ def test_prepare_arrow_cmd_and_dry_run(tmp_path: Path) -> None:
     assert "--finetune" in summary["finetune_command"]
 
 
-def test_sync_prepared_slices_metadata_for_sanity_max_samples(tmp_path: Path) -> None:
+def test_sync_prepared_slices_and_absolutizes_metadata_for_sanity(tmp_path: Path) -> None:
     cfg = load_config(CONFIG_DIR / "hsb_sanity.yaml")
     src_dir = tmp_path / "full_prepared"
     src_dir.mkdir(parents=True)
@@ -90,7 +90,10 @@ def test_sync_prepared_slices_metadata_for_sanity_max_samples(tmp_path: Path) ->
     paths = TrainerPaths.from_config(cfg, workdir_override=tmp_path / "work")
     paths.ensure_dirs()
     out_dir = sync_prepared_dataset_to_ssd(cfg=cfg, paths=paths, local_prepared_dir=src_dir)
-    sliced = (out_dir / "metadata.csv").read_text(encoding="utf-8").splitlines()
-    assert sliced[0] == "audio_file|text"
-    assert len(sliced) == 21  # header + 20 sanity samples
+    abs_lines = (out_dir / "metadata_abs.csv").read_text(encoding="utf-8").splitlines()
+    assert abs_lines[0] == "audio_file|text"
+    assert len(abs_lines) == 21  # header + 20 sanity samples
+    first_audio = Path(abs_lines[1].split("|")[0])
+    assert first_audio.is_absolute()
+    assert first_audio.name == "korla_000.wav"
 

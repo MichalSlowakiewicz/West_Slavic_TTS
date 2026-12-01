@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from huggingface_hub import HfApi, snapshot_download
+from huggingface_hub import HfApi, hf_hub_download, snapshot_download
 
 from wstts.config import ExperimentConfig, load_config
 from wstts.data.prepare_f5 import prepare_dataset_pipeline
@@ -107,16 +107,17 @@ def build_prepare_arrow_command(
     prepared_data_dir: Path,
     f5_data_dir: Path,
 ) -> list[str]:
-    """Build F5-TTS `prepare_csv_wavs.py` command converting metadata.csv + WAVs to Arrow.
+    """Build F5-TTS `prepare_csv_wavs.py` command converting absolute metadata CSV + WAVs to Arrow.
 
-    Latest `f5-tts` requires the first positional argument to be the `.csv` file path
-    (not the directory). Uses `--pretrain` so it skips copying a hardcoded pretrained
-    vocab path before we write our extended vocab.txt immediately after.
+    Latest `f5-tts` requires the first positional argument to be a `.csv` file path AND
+    every `audio_file` entry inside it to be an absolute path (`metadata_abs.csv`).
+    Uses `--pretrain` so it skips copying a hardcoded pretrained vocab path before we
+    write our extended vocab.txt immediately after.
     """
     return [
         sys.executable,
         str(prepare_script),
-        str(prepared_data_dir / "metadata.csv"),
+        str(prepared_data_dir / "metadata_abs.csv"),
         str(f5_data_dir),
         "--pretrain",
     ]
@@ -190,19 +191,41 @@ def build_finetune_command(
     return cmd
 
 
-def _slice_metadata_for_max_samples(metadata_csv: Path, max_samples: int) -> int:
-    """Deterministically trim metadata.csv to `max_samples` rows (e.g. 20-clip sanity overfit)."""
+def _parse_metadata_rows(
+    metadata_csv: Path,
+    max_samples: int | None = None,
+) -> list[tuple[str, str]]:
+    """Read (audio_file, text) rows from F5 metadata.csv, optionally capped to max_samples."""
     lines = [line for line in metadata_csv.read_text(encoding="utf-8").splitlines() if line.strip()]
     if not lines:
-        return 0
-    has_header = lines[0].lower().startswith("audio_file|")
-    header = [lines[0]] if has_header else []
-    body = lines[1:] if has_header else lines
-    if len(body) <= max_samples:
-        return len(body)
-    trimmed = body[:max_samples]
-    metadata_csv.write_text("\n".join(header + trimmed) + "\n", encoding="utf-8")
-    return len(trimmed)
+        return []
+    body = lines[1:] if lines[0].lower().startswith("audio_file|") else lines
+    if max_samples is not None and len(body) > max_samples:
+        body = body[:max_samples]
+    rows: list[tuple[str, str]] = []
+    for line in body:
+        if "|" not in line:
+            continue
+        audio_col, text_col = line.split("|", 1)
+        rows.append((audio_col.strip(), text_col.strip()))
+    return rows
+
+
+def materialize_absolute_metadata_csv(
+    prepared_data_dir: Path,
+    max_samples: int | None = None,
+) -> Path:
+    """Write `metadata_abs.csv` with absolute POSIX audio paths required by latest f5-tts."""
+    src_csv = prepared_data_dir / "metadata.csv"
+    rows = _parse_metadata_rows(src_csv, max_samples=max_samples)
+    out_lines = ["audio_file|text"]
+    for audio_col, text_col in rows:
+        audio_path = Path(audio_col)
+        resolved = audio_path if audio_path.is_absolute() else (prepared_data_dir / audio_path)
+        out_lines.append(f"{resolved.resolve().as_posix()}|{text_col}")
+    abs_csv = prepared_data_dir / "metadata_abs.csv"
+    abs_csv.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    return abs_csv
 
 
 def sync_prepared_dataset_to_ssd(
@@ -211,31 +234,49 @@ def sync_prepared_dataset_to_ssd(
     local_prepared_dir: str | Path | None = None,
     dataset_hf_repo: str | None = None,
 ) -> Path:
-    """Populate fast local SSD with prepared 24 kHz WAVs + metadata.csv."""
+    """Populate fast local SSD with prepared 24 kHz WAVs, metadata.csv, and metadata_abs.csv."""
     if local_prepared_dir is not None:
         src = Path(local_prepared_dir)
         if not (src / "metadata.csv").is_file():
             raise FileNotFoundError(f"Prepared metadata.csv missing in {src}")
         if src.resolve() != paths.prepared_data_dir.resolve():
             shutil.copytree(src, paths.prepared_data_dir, dirs_exist_ok=True)
-        if cfg.training.max_samples is not None:
-            _slice_metadata_for_max_samples(
-                paths.prepared_data_dir / "metadata.csv", cfg.training.max_samples
-            )
+        materialize_absolute_metadata_csv(
+            paths.prepared_data_dir, max_samples=cfg.training.max_samples
+        )
         return paths.prepared_data_dir
 
     hf_repo = dataset_hf_repo or cfg.dataset.target_hf_repo_id
     if hf_repo:
-        snapshot_download(
-            repo_id=hf_repo,
-            repo_type="dataset",
-            local_dir=str(paths.prepared_data_dir),
-        )
-        if (paths.prepared_data_dir / "metadata.csv").is_file():
-            if cfg.training.max_samples is not None:
-                _slice_metadata_for_max_samples(
-                    paths.prepared_data_dir / "metadata.csv", cfg.training.max_samples
+        if cfg.training.max_samples is not None:
+            # Fast path for sanity checks: fetch metadata.csv first, then ONLY the needed WAVs
+            meta_local = Path(
+                hf_hub_download(
+                    repo_id=hf_repo,
+                    repo_type="dataset",
+                    filename="metadata.csv",
+                    local_dir=str(paths.prepared_data_dir),
                 )
+            )
+            rows = _parse_metadata_rows(meta_local, max_samples=cfg.training.max_samples)
+            needed_wavs = [audio_col for audio_col, _ in rows]
+            snapshot_download(
+                repo_id=hf_repo,
+                repo_type="dataset",
+                local_dir=str(paths.prepared_data_dir),
+                allow_patterns=["metadata.csv", "splits_manifest.json", *needed_wavs],
+            )
+        else:
+            snapshot_download(
+                repo_id=hf_repo,
+                repo_type="dataset",
+                local_dir=str(paths.prepared_data_dir),
+            )
+
+        if (paths.prepared_data_dir / "metadata.csv").is_file():
+            materialize_absolute_metadata_csv(
+                paths.prepared_data_dir, max_samples=cfg.training.max_samples
+            )
             return paths.prepared_data_dir
 
     # Fallback: download only configured speaker folders directly to Colab SSD and prepare in place
@@ -243,6 +284,9 @@ def sync_prepared_dataset_to_ssd(
         cfg=cfg,
         output_dir=paths.prepared_data_dir,
         cache_dir=paths.root / "raw_cache",
+    )
+    materialize_absolute_metadata_csv(
+        paths.prepared_data_dir, max_samples=cfg.training.max_samples
     )
     return paths.prepared_data_dir
 
