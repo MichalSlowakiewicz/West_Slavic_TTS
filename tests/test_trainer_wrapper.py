@@ -44,7 +44,8 @@ def test_build_finetune_command_hsb_pilot_l4(tmp_path: Path) -> None:
     assert cmd[cmd.index("--tokenizer_path") + 1] == str(paths.extended_vocab_path)
     assert cmd[cmd.index("--logger") + 1] == "wandb"
     assert "--finetune" in cmd
-    assert "--log_samples" in cmd
+    # Disabled under bf16 because upstream Vocos fails on BComplex32 during sample decode
+    assert "--log_samples" not in cmd
 
 
 def test_build_finetune_command_hsb_sanity_t4(tmp_path: Path) -> None:

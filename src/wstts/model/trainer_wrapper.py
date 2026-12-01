@@ -183,11 +183,14 @@ def build_finetune_command(
             str(pretrain_ckpt),
             "--tokenizer",
             tokenizer_mode,
-            "--log_samples",
         ]
     )
     if enable_wandb:
         cmd.extend(["--logger", "wandb"])
+    # Upstream Vocos throws NotImplementedError ("mul_cuda" not implemented for 'BComplex32')
+    # when decoding sample audio inside bf16 autocast during training.
+    if enable_wandb and tr.precision != "bf16":
+        cmd.append("--log_samples")
     if cfg.model.extend_vocab:
         cmd.extend(["--tokenizer_path", str(paths.extended_vocab_path)])
     return cmd
@@ -310,11 +313,23 @@ def restore_checkpoints_from_hub(
     if not ckpt_files:
         return False
 
+    has_model_last = any(
+        Path(f).name in {"model_last.pt", "model_last.safetensors"} for f in ckpt_files
+    )
+    patterns = (
+        ["model_last.pt", "model_last.safetensors", "vocab.txt", "run_metadata.json"]
+        if has_model_last
+        else ["*.pt", "*.pth", "*.safetensors", "vocab.txt", "run_metadata.json"]
+    )
+    print(
+        f"[trainer_wrapper] Resuming from HF Hub '{checkpoint_repo_id}' (patterns={patterns})",
+        flush=True,
+    )
     snapshot_download(
         repo_id=checkpoint_repo_id,
         repo_type="model",
         local_dir=str(ckpt_dir),
-        allow_patterns=["*.pt", "*.pth", "*.safetensors", "vocab.txt", "run_metadata.json"],
+        allow_patterns=patterns,
     )
     return True
 
