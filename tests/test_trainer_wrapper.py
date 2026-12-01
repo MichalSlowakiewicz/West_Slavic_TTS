@@ -70,6 +70,7 @@ def test_prepare_arrow_cmd_and_dry_run(tmp_path: Path) -> None:
         prepared_data_dir=paths.prepared_data_dir,
         f5_data_dir=paths.f5_data_dir,
     )
+    assert prep_cmd[2].endswith("metadata.csv")
     assert prep_cmd[-1] == "--pretrain"
     assert "--tokenizer" not in prep_cmd
 

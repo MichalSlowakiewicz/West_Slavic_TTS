@@ -107,15 +107,16 @@ def build_prepare_arrow_command(
     prepared_data_dir: Path,
     f5_data_dir: Path,
 ) -> list[str]:
-    """Build F5-TTS `prepare_csv_wavs.py` command converting CSV+WAVs to Arrow.
+    """Build F5-TTS `prepare_csv_wavs.py` command converting metadata.csv + WAVs to Arrow.
 
-    Uses `--pretrain` so prepare_csv_wavs.py does not attempt to copy a hardcoded
-    relative pretrained vocab path (we write our extended vocab.txt immediately after).
+    Latest `f5-tts` requires the first positional argument to be the `.csv` file path
+    (not the directory). Uses `--pretrain` so it skips copying a hardcoded pretrained
+    vocab path before we write our extended vocab.txt immediately after.
     """
     return [
         sys.executable,
         str(prepare_script),
-        str(prepared_data_dir),
+        str(prepared_data_dir / "metadata.csv"),
         str(f5_data_dir),
         "--pretrain",
     ]
