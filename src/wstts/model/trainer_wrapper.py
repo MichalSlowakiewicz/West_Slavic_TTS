@@ -83,20 +83,41 @@ def resolve_f5_script(rel_path: str) -> Path:
     return script
 
 
+def _run_streaming(cmd: list[str], env: dict[str, str] | None = None) -> None:
+    """Run a child command streaming stdout+stderr live to sys.stdout."""
+    print(f"[trainer_wrapper] $ {' '.join(cmd)}", flush=True)
+    with subprocess.Popen(
+        cmd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    ) as proc:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+        retcode = proc.wait()
+    if retcode != 0:
+        raise subprocess.CalledProcessError(retcode, cmd)
+
+
 def build_prepare_arrow_command(
     prepare_script: Path,
     prepared_data_dir: Path,
     f5_data_dir: Path,
-    tokenizer: str = "char",
 ) -> list[str]:
-    """Build F5-TTS `prepare_csv_wavs.py` command converting CSV+WAVs to Arrow."""
+    """Build F5-TTS `prepare_csv_wavs.py` command converting CSV+WAVs to Arrow.
+
+    Uses `--pretrain` so prepare_csv_wavs.py does not attempt to copy a hardcoded
+    relative pretrained vocab path (we write our extended vocab.txt immediately after).
+    """
     return [
         sys.executable,
         str(prepare_script),
         str(prepared_data_dir),
         str(f5_data_dir),
-        "--tokenizer",
-        tokenizer,
+        "--pretrain",
     ]
 
 
@@ -130,7 +151,6 @@ def build_finetune_command(
         cmd.extend([sys.executable, str(finetune_script)])
 
     tokenizer_mode = "custom" if cfg.model.extend_vocab else "char"
-    logger_mode = "wandb" if tr.wandb_enabled else "none"
 
     cmd.extend(
         [
@@ -159,11 +179,11 @@ def build_finetune_command(
             str(pretrain_ckpt),
             "--tokenizer",
             tokenizer_mode,
-            "--logger",
-            logger_mode,
             "--log_samples",
         ]
     )
+    if tr.wandb_enabled:
+        cmd.extend(["--logger", "wandb"])
     if cfg.model.extend_vocab:
         cmd.extend(["--tokenizer_path", str(paths.extended_vocab_path)])
     return cmd
@@ -309,9 +329,8 @@ def wire_f5_runtime_directories(cfg: ExperimentConfig, paths: TrainerPaths) -> N
     pkg_dir = resolve_f5_package_dir()
     # F5-TTS finetune_cli.py resolves ../../data/<dataset>_<tokenizer> and ../../ckpts/<dataset>
     f5_root = pkg_dir.parent.parent
-    tokenizer_suffix = "custom" if cfg.model.extend_vocab else "char"
-    _link_dir(paths.f5_data_dir, f5_root / "data" / f"{cfg.experiment_name}_{tokenizer_suffix}")
-    _link_dir(paths.f5_data_dir, f5_root / "data" / f"{cfg.experiment_name}_char")
+    for suffix in ("custom", "char", "pinyin"):
+        _link_dir(paths.f5_data_dir, f5_root / "data" / f"{cfg.experiment_name}_{suffix}")
     _link_dir(paths.ckpt_dir, f5_root / "ckpts" / cfg.experiment_name)
 
 
@@ -366,7 +385,7 @@ def run_training(
         prepared_data_dir=paths.prepared_data_dir,
         f5_data_dir=paths.f5_data_dir,
     )
-    subprocess.run(prep_cmd, check=True)
+    _run_streaming(prep_cmd)
 
     # 4. Download F5TTS_v1_Base & extend vocab.txt + smart phonetic embeddings
     base_vocab, base_ckpt = download_base_f5_assets(
@@ -404,9 +423,10 @@ def run_training(
     env = os.environ.copy()
     env.setdefault("WANDB_PROJECT", cfg.training.wandb_project)
     env.setdefault("PYTHONUTF8", "1")
+    env.setdefault("PYTHONUNBUFFERED", "1")
 
     try:
-        subprocess.run(finetune_cmd, check=True, env=env)
+        _run_streaming(finetune_cmd, env=env)
     finally:
         if ckpt_repo:
             summary["hf_checkpoint_url"] = push_checkpoints_to_hub(

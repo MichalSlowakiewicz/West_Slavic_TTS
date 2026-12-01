@@ -59,7 +59,7 @@ def test_build_finetune_command_hsb_sanity_t4(tmp_path: Path) -> None:
     assert cmd[cmd.index("--batch_size_per_gpu") + 1] == "1600"
     assert cmd[cmd.index("--grad_accumulation_steps") + 1] == "1"
     assert cmd[cmd.index("--save_per_updates") + 1] == "100"
-    assert cmd[cmd.index("--logger") + 1] == "none"
+    assert "--logger" not in cmd
 
 
 def test_prepare_arrow_cmd_and_dry_run(tmp_path: Path) -> None:
@@ -70,7 +70,8 @@ def test_prepare_arrow_cmd_and_dry_run(tmp_path: Path) -> None:
         prepared_data_dir=paths.prepared_data_dir,
         f5_data_dir=paths.f5_data_dir,
     )
-    assert prep_cmd[-2:] == ["--tokenizer", "char"]
+    assert prep_cmd[-1] == "--pretrain"
+    assert "--tokenizer" not in prep_cmd
 
     summary = run_training(cfg=cfg, workdir_override=tmp_path, dry_run=True)
     assert summary["dry_run"] is True

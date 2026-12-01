@@ -25,8 +25,23 @@ DEFAULT_WORKDIR = Path("/content/work")
 
 
 def _run(cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
+    """Run subprocess while streaming stdout+stderr through sys.stdout (visible in colab run)."""
     print(f"[remote_sanity] $ {' '.join(cmd)}", flush=True)
-    subprocess.run(cmd, cwd=str(cwd) if cwd else None, env=env, check=True)
+    with subprocess.Popen(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    ) as proc:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+        retcode = proc.wait()
+    if retcode != 0:
+        raise subprocess.CalledProcessError(retcode, cmd)
 
 
 def check_gpu_or_fail(allow_cpu: bool = False) -> None:
@@ -131,6 +146,7 @@ def main(argv: list[str] | None = None) -> int:
 
         env = os.environ.copy()
         env["PYTHONUTF8"] = "1"
+        env["PYTHONUNBUFFERED"] = "1"
         _run(train_cmd, cwd=repo_dir, env=env)
         return 0
     finally:
