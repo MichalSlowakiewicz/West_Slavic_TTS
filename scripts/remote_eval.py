@@ -23,6 +23,7 @@ Intended invocation:
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import subprocess
@@ -265,6 +266,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Evaluate pretrained F5TTS_v1_Base (0 training steps) as before-vs-after baseline.",
     )
+    parser.add_argument(
+        "--gt-ceiling",
+        action="store_true",
+        help="Run Whisper ASR + UTMOS directly on real human GT WAVs (oracle upper bound).",
+    )
     parser.add_argument("--split", default="test")
     parser.add_argument("--run-tag", default=None, help="Subfolder tag for HF eval upload")
     parser.add_argument("--no-ema", action="store_true", help="Evaluate with use_ema=False")
@@ -280,9 +286,12 @@ def main(argv: list[str] | None = None) -> int:
     start_ts = time.monotonic()
     args = parse_args(argv)
     workdir = Path(args.workdir)
-    default_tag = (
-        "baseline_f5_v1_base" if args.baseline else time.strftime("eval_%Y%m%d_%H%M%S")
-    )
+    if args.gt_ceiling:
+        default_tag = "gt_ceiling"
+    elif args.baseline:
+        default_tag = "baseline_f5_v1_base"
+    else:
+        default_tag = time.strftime("eval_%Y%m%d_%H%M%S")
     run_tag = args.run_tag or default_tag
     eval_dir = workdir / "eval" / run_tag
     ckpt_repo: str | None = args.checkpoint_hf_repo
@@ -295,29 +304,49 @@ def main(argv: list[str] | None = None) -> int:
             repo_dir = Path.cwd()
         else:
             repo_dir = bootstrap_repository(args.repo_url, args.branch, workdir)
+            src_dir = repo_dir / "src"
+            if str(src_dir) not in sys.path:
+                sys.path.insert(0, str(src_dir))
+            importlib.invalidate_caches()
 
         cfg_path = repo_dir / args.config
         if args.dry_run:
+            mode_label = (
+                "gt_ceiling"
+                if args.gt_ceiling
+                else ("baseline" if args.baseline else "finetuned")
+            )
             plan = {
                 "dry_run": True,
+                "mode": mode_label,
                 "baseline": args.baseline,
+                "gt_ceiling": args.gt_ceiling,
                 "config": str(cfg_path),
                 "workdir": str(workdir),
                 "eval_dir": str(eval_dir),
                 "split": args.split,
                 "use_ema": not args.no_ema,
-                "steps": [
-                    (
-                        "download pretrained F5TTS_v1_Base (0 steps) + prepared dataset to SSD"
-                        if args.baseline
-                        else "sync prepared dataset & fine-tuned checkpoint from HF Hub to SSD"
-                    ),
-                    "synthesize hold-out test split (ref clips from train only)",
-                    "run wstts.eval.roundtrip_asr (WER, CER, Diacritic-ER)",
-                    "run wstts.eval.acoustic_metrics (UTMOS, WavLM SpkSim, RTF)",
-                    "run wstts.eval.build_ab_report (portable HTML A/B report)",
-                    "upload eval artifacts to HF Hub in finally",
-                ],
+                "steps": (
+                    [
+                        "sync prepared GT dataset from HF Hub to local SSD",
+                        "run wstts.eval.roundtrip_asr on real human GT WAVs (ASR ceiling)",
+                        "run wstts.eval.acoustic_metrics on real human GT WAVs (UTMOS ceiling)",
+                        "upload oracle ceiling JSONs to HF Hub in finally",
+                    ]
+                    if args.gt_ceiling
+                    else [
+                        (
+                            "download pretrained F5TTS_v1_Base (0 steps) + prepared dataset to SSD"
+                            if args.baseline
+                            else "sync prepared dataset & fine-tuned checkpoint from HF Hub to SSD"
+                        ),
+                        "synthesize hold-out test split (ref clips from train only)",
+                        "run wstts.eval.roundtrip_asr (WER, CER, Diacritic-ER)",
+                        "run wstts.eval.acoustic_metrics (UTMOS, WavLM SpkSim, RTF)",
+                        "run wstts.eval.build_ab_report (portable HTML A/B report)",
+                        "upload eval artifacts to HF Hub in finally",
+                    ]
+                ),
             }
             print(json.dumps(plan, ensure_ascii=False, indent=2), flush=True)
             return 0
@@ -332,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
         ckpt_repo = args.checkpoint_hf_repo or cfg.model.checkpoint_hf_repo
         if not dataset_repo:
             raise ValueError("Specify --dataset-hf-repo or set dataset.target_hf_repo_id.")
-        if not args.baseline and not ckpt_repo:
+        if not args.baseline and not args.gt_ceiling and not ckpt_repo:
             raise ValueError("Specify --checkpoint-hf-repo or set model.checkpoint_hf_repo.")
 
         prepared_dir = workdir / "eval_data" / cfg.experiment_name
@@ -347,6 +376,60 @@ def main(argv: list[str] | None = None) -> int:
         ab_html = eval_dir / "ab_report.html"
 
         snapshot_download(repo_id=dataset_repo, repo_type="dataset", local_dir=str(prepared_dir))
+        manifest_path = prepared_dir / "splits_manifest.json"
+
+        env = os.environ.copy()
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONUNBUFFERED"] = "1"
+
+        if args.gt_ceiling:
+            gt_wavs_dir = prepared_dir / "wavs"
+            print(
+                f"[remote_eval] GT ceiling mode: evaluating real human WAVs in {gt_wavs_dir}",
+                flush=True,
+            )
+            _run(
+                [
+                    sys.executable,
+                    "-m",
+                    "wstts.eval.roundtrip_asr",
+                    "--config",
+                    str(cfg_path),
+                    "--manifest",
+                    str(manifest_path),
+                    "--synth-dir",
+                    str(gt_wavs_dir),
+                    "--split",
+                    args.split,
+                    "--output",
+                    str(asr_json),
+                ],
+                cwd=repo_dir,
+                env=env,
+            )
+            _run(
+                [
+                    sys.executable,
+                    "-m",
+                    "wstts.eval.acoustic_metrics",
+                    "--config",
+                    str(cfg_path),
+                    "--manifest",
+                    str(manifest_path),
+                    "--prepared-dir",
+                    str(prepared_dir),
+                    "--synth-dir",
+                    str(gt_wavs_dir),
+                    "--split",
+                    args.split,
+                    "--output",
+                    str(acoustic_json),
+                ],
+                cwd=repo_dir,
+                env=env,
+            )
+            return 0
+
         if args.baseline:
             print(
                 f"[remote_eval] Baseline mode: fetching {cfg.model.hf_base_repo}/"
@@ -376,7 +459,6 @@ def main(argv: list[str] | None = None) -> int:
             vocab_path = ckpt_dir / "vocab.txt"
             if not vocab_path.is_file():
                 raise FileNotFoundError(f"Extended vocab.txt missing in {ckpt_dir}")
-        manifest_path = prepared_dir / "splits_manifest.json"
 
         synth_summary = synthesize_holdout_split(
             cfg_path=cfg_path,
@@ -392,10 +474,6 @@ def main(argv: list[str] | None = None) -> int:
             max_samples=args.max_samples,
         )
         print(f"[remote_eval] Synthesis summary: {synth_summary}", flush=True)
-
-        env = os.environ.copy()
-        env["PYTHONUTF8"] = "1"
-        env["PYTHONUNBUFFERED"] = "1"
 
         _run(
             [

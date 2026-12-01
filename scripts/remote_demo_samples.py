@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import base64
 import html
+import importlib
 import json
 import os
 import subprocess
@@ -199,6 +200,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--cfg", type=float, default=2.0)
     parser.add_argument("--speed", type=float, default=1.0)
     parser.add_argument("--no-ema", action="store_true")
+    parser.add_argument(
+        "--skip-verify",
+        action="store_true",
+        help="Skip automatic Whisper HSB round-trip ASR + UTMOS + WavLM verification.",
+    )
+    parser.add_argument(
+        "--dual-asr",
+        action="store_true",
+        help="Also cross-check with Korla/whisper-large-v3-turbo-hsb-v1 as second ASR.",
+    )
+    parser.add_argument(
+        "--asr-model",
+        default="zalozbadev/whisper-large-v3-turbo-hsb-aug-v2",
+        help="Primary Whisper ASR model for round-trip intelligibility verification.",
+    )
+    parser.add_argument(
+        "--secondary-asr-model",
+        default="Korla/whisper-large-v3-turbo-hsb-v1",
+        help="Secondary Whisper ASR model when --dual-asr is enabled.",
+    )
     parser.add_argument("--run-tag", default=None)
     parser.add_argument("--skip-install", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
@@ -228,6 +249,9 @@ def main(argv: list[str] | None = None) -> int:
                 "checkpoint_hf_repo": args.checkpoint_hf_repo,
                 "ckpt_filename": args.ckpt_filename,
                 "use_ema": not args.no_ema,
+                "verify_asr": not args.skip_verify,
+                "dual_asr": args.dual_asr,
+                "primary_asr": args.asr_model,
                 "speakers": speakers,
                 "prompts": [{"id": pid, "label": lbl, "text": txt} for pid, lbl, txt in prompts],
                 "upload_path_in_repo": f"demo_samples/{run_tag}",
@@ -243,6 +267,7 @@ def main(argv: list[str] | None = None) -> int:
         src_dir = repo_dir / "src"
         if str(src_dir) not in sys.path:
             sys.path.insert(0, str(src_dir))
+        importlib.invalidate_caches()
 
         from huggingface_hub import HfApi
 
@@ -287,13 +312,101 @@ def main(argv: list[str] | None = None) -> int:
                 )
 
         html_path = out_dir / "demo_samples.html"
-        html_path.write_text(
-            _build_demo_html(
-                title=f"HSB F5-TTS Demo Samples ({args.ckpt_filename}, use_ema={not args.no_ema})",
-                rows=rows,
-            ),
-            encoding="utf-8",
-        )
+        if not args.skip_verify:
+            from wstts.eval.acoustic_metrics import AcousticMetricsEvaluator
+            from wstts.eval.roundtrip_asr import WhisperRoundTripEvaluator
+            from wstts.eval.verify_samples import (
+                VerifiedSampleRow,
+                render_verified_demo_html,
+                score_demo_sample,
+                verified_rows_to_json_dict,
+            )
+            from wstts.text import get_normalizer
+
+            norm = get_normalizer(args.language)
+            asr_primary = WhisperRoundTripEvaluator(
+                primary_model_id=args.asr_model,
+                fallback_model_id=args.secondary_asr_model,
+            )
+            loaded_primary = asr_primary.load()
+
+            asr_secondary: WhisperRoundTripEvaluator | None = None
+            loaded_secondary: str | None = None
+            if args.dual_asr:
+                asr_secondary = WhisperRoundTripEvaluator(
+                    primary_model_id=args.secondary_asr_model
+                )
+                loaded_secondary = asr_secondary.load()
+
+            acoustic = AcousticMetricsEvaluator()
+            verified_rows: list[VerifiedSampleRow] = []
+            for row in rows:
+                wav_p = Path(row["wav_path"])
+                ref_p = engine.references[row["speaker"]].audio_path
+                hyp1 = asr_primary.transcribe_file(wav_p)
+                hyp2 = asr_secondary.transcribe_file(wav_p) if asr_secondary else None
+                utmos_val = acoustic.score_utmos(wav_p)
+                spk_sim = acoustic.score_speaker_similarity(ref_p, wav_p)
+
+                vrow = score_demo_sample(
+                    sample_id=row["id"],
+                    label=row["label"],
+                    speaker=row["speaker"],
+                    intended_text=row["text"],
+                    wav_path=wav_p,
+                    duration_sec=row["duration_sec"],
+                    rtf=row["rtf"],
+                    asr_primary_text=hyp1,
+                    asr_secondary_text=hyp2,
+                    normalizer=norm,
+                    target_diacritics=norm.diacritics,
+                    utmos=utmos_val,
+                    speaker_similarity=spk_sim,
+                )
+                print(
+                    f"[remote_demo] Verify {wav_p.name}: {vrow.verdict} | "
+                    f"WER={vrow.wer*100:.1f}% CER={vrow.cer*100:.1f}% "
+                    f"DER={(vrow.diacritic_error_rate or 0.0)*100:.1f}% "
+                    f"UTMOS={vrow.utmos} SpkSim={vrow.speaker_similarity}",
+                    flush=True,
+                )
+                verified_rows.append(vrow)
+
+            (out_dir / "verified_demo.json").write_text(
+                json.dumps(
+                    verified_rows_to_json_dict(
+                        verified_rows,
+                        primary_asr_id=loaded_primary,
+                        secondary_asr_id=loaded_secondary,
+                    ),
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            html_path.write_text(
+                render_verified_demo_html(
+                    title=(
+                        f"HSB F5-TTS Verified Demo ({args.ckpt_filename}, "
+                        f"use_ema={not args.no_ema})"
+                    ),
+                    rows=verified_rows,
+                    primary_asr_id=loaded_primary,
+                    secondary_asr_id=loaded_secondary,
+                ),
+                encoding="utf-8",
+            )
+        else:
+            html_path.write_text(
+                _build_demo_html(
+                    title=(
+                        f"HSB F5-TTS Demo Samples ({args.ckpt_filename}, "
+                        f"use_ema={not args.no_ema})"
+                    ),
+                    rows=rows,
+                ),
+                encoding="utf-8",
+            )
 
         api = HfApi()
         api.upload_folder(
