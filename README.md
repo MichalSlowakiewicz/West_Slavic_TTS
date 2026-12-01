@@ -10,7 +10,8 @@
 > 1. **EMA Weight Lag (`beta = 0.9999`):** After only 3,750 optimizer updates, `0.9999^3750 ≈ 68.7%` of `ema_model` still reflects the untrained English/Chinese base weights. Evaluating EMA on a 6-sentence stress test yielded 104.5% WER / 64.7% CER vs. 28.3% WER / 12.0% CER on raw weights (`--no-ema`). All v1 results below therefore use raw model weights (`--no-ema`); v2 will increase training steps and/or use a faster EMA decay schedule.
 > 2. **Mandarin Pinyin Tone Embedding Collision (`ě, ó, ń`):** `F5TTS_v1_Base` already contains all 10 lowercase Upper Sorbian diacritics in its 2,545-token vocabulary — including `ě` (tone 3), `ó` (tone 2), and `ń` (tone 2) trained as Mandarin Pinyin characters. Because v1 only initialized *unseen* uppercase tokens (`Ć, Ě, Ń, Ř, Ź`), pretrained Pinyin embeddings for `ě, ó, ń` resisted adaptation at `lr=1e-5`, showing **28.6%–66.7% error**, whereas purely Slavic characters (`ź, ž, č, ć, ř`) dropped to **2.6%–13.0%**.
 >    - **Planned v2 fix:** Force-reinitialize *all* target language diacritics from their phonetic Latin base embeddings (`e, o, n, ...`) and increase LR (`3e-5`–`5e-5`).
->    - **Crucial takeaway for Stage 2 (Silesian `szl`):** `ō` (Silesian ślabikŏrz) is also a Mandarin Pinyin tone-1 token in `F5TTS_v1_Base` and must be force-reinitialized from `o` before training.
+>    
+
 > 3. **Speaker Imbalance (`cyril` vs. `korla`):** The training split contains 714 clips for `korla` vs. only 119 for `cyril` (6:1 ratio), causing slightly higher error rates for `cyril` (CER 10.1% vs. 7.5%, DER 22.8% vs. 16.5%). v2 will test speaker-balanced sampling.
 
 ---
