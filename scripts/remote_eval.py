@@ -260,6 +260,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--dataset-hf-repo", default=None)
     parser.add_argument("--checkpoint-hf-repo", default=None)
     parser.add_argument("--ckpt-filename", default="model_last.pt")
+    parser.add_argument(
+        "--baseline",
+        action="store_true",
+        help="Evaluate pretrained F5TTS_v1_Base (0 training steps) as before-vs-after baseline.",
+    )
     parser.add_argument("--split", default="test")
     parser.add_argument("--run-tag", default=None, help="Subfolder tag for HF eval upload")
     parser.add_argument("--no-ema", action="store_true", help="Evaluate with use_ema=False")
@@ -275,7 +280,10 @@ def main(argv: list[str] | None = None) -> int:
     start_ts = time.monotonic()
     args = parse_args(argv)
     workdir = Path(args.workdir)
-    run_tag = args.run_tag or time.strftime("eval_%Y%m%d_%H%M%S")
+    default_tag = (
+        "baseline_f5_v1_base" if args.baseline else time.strftime("eval_%Y%m%d_%H%M%S")
+    )
+    run_tag = args.run_tag or default_tag
     eval_dir = workdir / "eval" / run_tag
     ckpt_repo: str | None = args.checkpoint_hf_repo
 
@@ -292,13 +300,18 @@ def main(argv: list[str] | None = None) -> int:
         if args.dry_run:
             plan = {
                 "dry_run": True,
+                "baseline": args.baseline,
                 "config": str(cfg_path),
                 "workdir": str(workdir),
                 "eval_dir": str(eval_dir),
                 "split": args.split,
                 "use_ema": not args.no_ema,
                 "steps": [
-                    "sync prepared dataset & checkpoint from HF Hub to local SSD",
+                    (
+                        "download pretrained F5TTS_v1_Base (0 steps) + prepared dataset to SSD"
+                        if args.baseline
+                        else "sync prepared dataset & fine-tuned checkpoint from HF Hub to SSD"
+                    ),
                     "synthesize hold-out test split (ref clips from train only)",
                     "run wstts.eval.roundtrip_asr (WER, CER, Diacritic-ER)",
                     "run wstts.eval.acoustic_metrics (UTMOS, WavLM SpkSim, RTF)",
@@ -312,17 +325,20 @@ def main(argv: list[str] | None = None) -> int:
         from huggingface_hub import snapshot_download
 
         from wstts.config import load_config
+        from wstts.model.vocab_extend import download_base_f5_assets
 
         cfg = load_config(cfg_path)
         dataset_repo = args.dataset_hf_repo or cfg.dataset.target_hf_repo_id
         ckpt_repo = args.checkpoint_hf_repo or cfg.model.checkpoint_hf_repo
         if not dataset_repo:
             raise ValueError("Specify --dataset-hf-repo or set dataset.target_hf_repo_id.")
-        if not ckpt_repo:
+        if not args.baseline and not ckpt_repo:
             raise ValueError("Specify --checkpoint-hf-repo or set model.checkpoint_hf_repo.")
 
         prepared_dir = workdir / "eval_data" / cfg.experiment_name
-        ckpt_dir = workdir / "eval_ckpts" / cfg.experiment_name
+        ckpt_dir = workdir / "eval_ckpts" / (
+            "baseline_f5_v1_base" if args.baseline else cfg.experiment_name
+        )
         eval_dir.mkdir(parents=True, exist_ok=True)
         synth_dir = eval_dir / "synth_test"
         timings_path = eval_dir / "timings.json"
@@ -331,17 +347,35 @@ def main(argv: list[str] | None = None) -> int:
         ab_html = eval_dir / "ab_report.html"
 
         snapshot_download(repo_id=dataset_repo, repo_type="dataset", local_dir=str(prepared_dir))
-        snapshot_download(
-            repo_id=ckpt_repo,
-            repo_type="model",
-            local_dir=str(ckpt_dir),
-            allow_patterns=["*.pt", "*.pth", "*.safetensors", "vocab.txt", "run_metadata.json"],
-        )
-
-        ckpt_path = resolve_checkpoint_file(ckpt_dir, args.ckpt_filename)
-        vocab_path = ckpt_dir / "vocab.txt"
-        if not vocab_path.is_file():
-            raise FileNotFoundError(f"Extended vocab.txt missing in {ckpt_dir}")
+        if args.baseline:
+            print(
+                f"[remote_eval] Baseline mode: fetching {cfg.model.hf_base_repo}/"
+                f"{cfg.model.base_ckpt_file}",
+                flush=True,
+            )
+            vocab_path, downloaded_ckpt = download_base_f5_assets(
+                cfg, cache_dir=ckpt_dir, include_ckpt=True
+            )
+            assert downloaded_ckpt is not None
+            ckpt_path = downloaded_ckpt
+        else:
+            assert ckpt_repo is not None
+            snapshot_download(
+                repo_id=ckpt_repo,
+                repo_type="model",
+                local_dir=str(ckpt_dir),
+                allow_patterns=[
+                    "*.pt",
+                    "*.pth",
+                    "*.safetensors",
+                    "vocab.txt",
+                    "run_metadata.json",
+                ],
+            )
+            ckpt_path = resolve_checkpoint_file(ckpt_dir, args.ckpt_filename)
+            vocab_path = ckpt_dir / "vocab.txt"
+            if not vocab_path.is_file():
+                raise FileNotFoundError(f"Extended vocab.txt missing in {ckpt_dir}")
         manifest_path = prepared_dir / "splits_manifest.json"
 
         synth_summary = synthesize_holdout_split(

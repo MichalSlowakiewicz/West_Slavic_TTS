@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>West-Slavic F5-TTS — Audio Showcase (HSB)</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --good: #34d399;
+      --dia-bg: #1e3a5f;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 20px 64px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    .container { max-width: 1180px; margin: 0 auto; }
+    h1 { margin: 0 0 8px; font-size: 1.9rem; letter-spacing: -0.02em; }
+    h2 { margin: 32px 0 12px; font-size: 1.25rem; color: var(--accent); }
+    .subtitle { color: var(--muted); margin: 0 0 20px; font-size: 0.96rem; }
+    .notice {
+      background: #172554;
+      border: 1px solid #1d4ed8;
+      border-radius: 10px;
+      padding: 12px 16px;
+      margin-bottom: 24px;
+      font-size: 0.92rem;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      font-size: 0.9rem;
+    }
+    th, td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--card);
+      color: var(--muted);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .hi { color: var(--good); font-weight: 700; }
+    .dia {
+      background: var(--dia-bg);
+      color: #7dd3fc;
+      padding: 0 2px;
+      border-radius: 3px;
+      font-weight: 600;
+    }
+    .id-col { width: 115px; color: var(--muted); }
+    .text-col { min-width: 240px; }
+    audio { width: 205px; height: 34px; }
+    .pending-pill {
+      display: inline-block;
+      font-size: 0.78rem;
+      color: var(--muted);
+      border: 1px dashed var(--border);
+      border-radius: 6px;
+      padding: 5px 10px;
+    }
+    code { color: var(--accent); }
+    footer {
+      margin-top: 40px;
+      color: var(--muted);
+      font-size: 0.85rem;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>West-Slavic F5-TTS — Audio Showcase (HSB)</h1>
+    <p class="subtitle">Experiment: hsb_pilot_f5_l4 · Base: F5TTS_v1_Base · Extended vocab with phonetic embedding initialization</p>
+    <div class="notice"><strong>Status:</strong> Szablon strony demonstracyjnej gotowy. Metryki i klipy audio zostaną uzupełnione automatycznie przez <code>wstts.eval.export_pages</code> po zakończeniu ewaluacji hold-out na Colab L4.</div>
+
+    <h2>1. Quantitative Hold-Out Results (80 Test Sentences: Before vs. After)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Metric</th>
+          <th>Baseline: F5TTS_v1_Base (0 steps)</th>
+          <th>Fine-tuned HSB F5-TTS</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Corpus WER (Whisper HSB) ↓</td><td>Pending</td><td class='hi'>Pending</td></tr><tr><td>Corpus CER (Whisper HSB) ↓</td><td>Pending</td><td class='hi'>Pending</td></tr><tr><td>Diacritic Error Rate (10 chars) ↓</td><td>Pending</td><td class='hi'>Pending</td></tr><tr><td>UTMOS Naturalness (1–5) ↑</td><td>Pending</td><td class='hi'>Pending</td></tr><tr><td>Speaker Similarity (WavLM) ↑</td><td>Pending</td><td class='hi'>Pending</td></tr><tr><td>Real-Time Factor (RTF) ↓</td><td>Pending</td><td class='hi'>Pending</td></tr>
+      </tbody>
+    </table>
+
+    <h2>2. Hold-Out Audio Samples (Ground Truth vs. Baseline vs. Fine-Tuned)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Speaker / ID</th>
+          <th>Upper Sorbian Target Text</th>
+          <th>Ground Truth</th>
+          <th>Base F5-TTS (0 steps)</th>
+          <th>Fine-tuned HSB F5-TTS</th>
+        </tr>
+      </thead>
+      <tbody>
+        
+            <tr>
+              <td class="id-col">#1<br><code>cyril</code><br><small>uzlslcddwnzp</small></td>
+              <td class="text-col">Jutry s<span class="dia">ł</span>u<span class="dia">š</span>achu hi<span class="dia">ž</span>o z dawnych <span class="dia">č</span>asow <span class="dia">č</span><span class="dia">ł</span>owjeskeho <span class="dia">ž</span>iwjenja do najwjet<span class="dia">š</span>ich swjed<span class="dia">ź</span>enjow l<span class="dia">ě</span>ta.</td>
+              <td><span class="pending-pill">GT audio (after export)</span></td>
+              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
+              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+            </tr>
+            
+            <tr>
+              <td class="id-col">#2<br><code>korla</code><br><small>rnvatnnpzatd</small></td>
+              <td class="text-col">Scy<span class="dia">ł</span>a m<span class="dia">ó</span><span class="dia">ž</span>achu d<span class="dia">ź</span><span class="dia">ě</span><span class="dia">ć</span>i prjedy w<span class="dia">š</span>itko trjeba<span class="dia">ć</span> stare knefle, pisane kamu<span class="dia">š</span>ki, <span class="dia">š</span>kle<span class="dia">ń</span><span class="dia">č</span>ane <span class="dia">č</span>rjopy, pr<span class="dia">ó</span>zdne tyzy.</td>
+              <td><span class="pending-pill">GT audio (after export)</span></td>
+              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
+              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+            </tr>
+            
+            <tr>
+              <td class="id-col">#3<br><code>cyril</code><br><small>lrrxzygxlkhk</small></td>
+              <td class="text-col">Haj, woprawd<span class="dia">ź</span>e zwjet<span class="dia">š</span>a so w tajkim pad<span class="dia">ź</span>e n<span class="dia">ě</span>kajka <span class="dia">ž</span><span class="dia">ó</span>nka sp<span class="dia">ě</span><span class="dia">š</span>ni<span class="dia">š</span>o ke kwasowanju rozsud<span class="dia">ź</span>i.</td>
+              <td><span class="pending-pill">GT audio (after export)</span></td>
+              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
+              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+            </tr>
+            
+            <tr>
+              <td class="id-col">#4<br><code>korla</code><br><small>xihwfckswvfg</small></td>
+              <td class="text-col">Alfredowy k<span class="dia">ó</span><span class="dia">ń</span> pak so tak nastr<span class="dia">ó</span><span class="dia">ž</span>i, zo <span class="dia">ć</span><span class="dia">ě</span>rje<span class="dia">š</span>e z j<span class="dia">ě</span>charjom p<span class="dia">ř</span>ez p<span class="dia">ó</span>dlanske b<span class="dia">ě</span>rni<span class="dia">š</span><span class="dia">ć</span>o, wulku mr<span class="dia">ó</span><span class="dia">č</span>el procha zawostajiw<span class="dia">š</span>i.</td>
+              <td><span class="pending-pill">GT audio (after export)</span></td>
+              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
+              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+            </tr>
+            
+            <tr>
+              <td class="id-col">#5<br><code>cyril</code><br><small>maphwbgjguxa</small></td>
+              <td class="text-col">Ale ma<span class="dia">ł</span>a ruka ros<span class="dia">ć</span>e te<span class="dia">ž</span> a bud<span class="dia">ź</span>e pozd<span class="dia">ź</span>i<span class="dia">š</span>o tak wulka ka<span class="dia">ž</span> nanowa abo ma<span class="dia">ć</span>erna.</td>
+              <td><span class="pending-pill">GT audio (after export)</span></td>
+              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
+              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+            </tr>
+            
+            <tr>
+              <td class="id-col">#6<br><code>korla</code><br><small>nkogitpojjqb</small></td>
+              <td class="text-col">A w<span class="dia">š</span>itcy, kot<span class="dia">ř</span>y<span class="dia">ž</span> pjenjezy dad<span class="dia">ź</span>a, m<span class="dia">ó</span><span class="dia">ž</span>a wo zwi<span class="dia">č</span>njenju areala p<span class="dia">ř</span>i a na j<span class="dia">ě</span>zorje sobu rozsud<span class="dia">ź</span>i<span class="dia">ć</span>.</td>
+              <td><span class="pending-pill">GT audio (after export)</span></td>
+              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
+              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+            </tr>
+            
+            <tr>
+              <td class="id-col">#7<br><code>cyril</code><br><small>bwbytgjlddxh</small></td>
+              <td class="text-col">Sm<span class="dia">ě</span>d<span class="dia">ź</span>a so hord<span class="dia">ź</span>i<span class="dia">ć</span> Njeje to <span class="dia">š</span>warne hn<span class="dia">ě</span><span class="dia">ž</span>ko?</td>
+              <td><span class="pending-pill">GT audio (after export)</span></td>
+              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
+              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+            </tr>
+            
+            <tr>
+              <td class="id-col">#8<br><code>korla</code><br><small>bezfqfckkwau</small></td>
+              <td class="text-col"><span class="dia">Č</span>im wusp<span class="dia">ě</span><span class="dia">š</span>ni<span class="dia">š</span>i bud<span class="dia">ź</span>emy, <span class="dia">ć</span>im rje<span class="dia">ń</span><span class="dia">š</span>e za n<span class="dia">ě</span><span class="dia">š</span>to l<span class="dia">ě</span>t Wa<span class="dia">š</span>e ch<span class="dia">ě</span><span class="dia">ž</span>ki.</td>
+              <td><span class="pending-pill">GT audio (after export)</span></td>
+              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
+              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+            </tr>
+            
+      </tbody>
+    </table>
+
+    <footer>
+      West-Slavic TTS Pipeline (Stage 1: Upper Sorbian Pilot → Stage 2: Silesian Speech-to-Speech)
+      · Audio: 24 kHz mono PCM_16 · Vocoder: Vocos
+    </footer>
+  </div>
+</body>
+</html>

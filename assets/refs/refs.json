@@ -1,0 +1,22 @@
+{
+  "korla": {
+    "speaker": "korla",
+    "display_name": "Korla (HSB native)",
+    "language": "hsb",
+    "audio_path": "assets/refs/korla.wav",
+    "text": "Hdyž do bula kopny, zwjetša jedyn ze škórnjow wysoko do njebja sobu lećeše.",
+    "duration_sec": 5.18,
+    "source_split": "train",
+    "source_utt_id": "pbetqyanrebkorbpapdxbzpobkanpgdb"
+  },
+  "cyril": {
+    "speaker": "cyril",
+    "display_name": "Cyril (HSB native)",
+    "language": "hsb",
+    "audio_path": "assets/refs/cyril.wav",
+    "text": "Ale bórze pytnje, zo je zajimawe, swět a wokolinu samostatnje wotkryć.",
+    "duration_sec": 5.66,
+    "source_split": "train",
+    "source_utt_id": "oyowraoetmukupmxszkvthrphqhdrvhb"
+  }
+}

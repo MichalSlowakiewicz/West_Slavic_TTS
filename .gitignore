@@ -21,6 +21,8 @@ htmlcov/
 /reports/*.json
 /reports/*.html
 *.wav
+!assets/refs/*.wav
+!docs/audio/**/*.wav
 *.flac
 *.mp3
 *.ogg
