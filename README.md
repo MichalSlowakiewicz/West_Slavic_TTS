@@ -10,8 +10,6 @@
 > 1. **EMA Weight Lag (`beta = 0.9999`):** After only 3,750 optimizer updates, `0.9999^3750 ≈ 68.7%` of `ema_model` still reflects the untrained English/Chinese base weights. Evaluating EMA on a 6-sentence stress test yielded 104.5% WER / 64.7% CER vs. 28.3% WER / 12.0% CER on raw weights (`--no-ema`). All v1 results below therefore use raw model weights (`--no-ema`); v2 will increase training steps and/or use a faster EMA decay schedule.
 > 2. **Mandarin Pinyin Tone Embedding Collision (`ě, ó, ń`):** `F5TTS_v1_Base` already contains all 10 lowercase Upper Sorbian diacritics in its 2,545-token vocabulary — including `ě` (tone 3), `ó` (tone 2), and `ń` (tone 2) trained as Mandarin Pinyin characters. Because v1 only initialized *unseen* uppercase tokens (`Ć, Ě, Ń, Ř, Ź`), pretrained Pinyin embeddings for `ě, ó, ń` resisted adaptation at `lr=1e-5`, showing **28.6%–66.7% error**, whereas purely Slavic characters (`ź, ž, č, ć, ř`) dropped to **2.6%–13.0%**.
 >    - **Planned v2 fix:** Force-reinitialize *all* target language diacritics from their phonetic Latin base embeddings (`e, o, n, ...`) and increase LR (`3e-5`–`5e-5`).
->    
-
 > 3. **Speaker Imbalance (`cyril` vs. `korla`):** The training split contains 714 clips for `korla` vs. only 119 for `cyril` (6:1 ratio), causing slightly higher error rates for `cyril` (CER 10.1% vs. 7.5%, DER 22.8% vs. 16.5%). v2 will test speaker-balanced sampling.
 
 ---
@@ -69,13 +67,13 @@ Evaluated on **80 strict hold-out `test` utterances** (`69 korla`, `11 cyril`, `
 
 ## Architecture & Engineering Design
 
-The codebase strictly separates **language-specific text plugins** from the **shared acoustic / training / evaluation engine**, so onboarding Silesian (`szl`) requires only a new text normalizer and YAML config:
+The codebase strictly separates **language-specific text plugins** from the **shared acoustic / training / evaluation engine**:
 
 ```text
 ├── configs/
 │   ├── hsb_pilot.yaml          # Stage 1 Upper Sorbian L4 BF16 training & eval config
 │   ├── hsb_sanity.yaml         # 5-step smoke-test config (T4)
-│   └── szl_flagship.yaml       # Stage 2 Silesian (ślabikŏrz) config template
+│   └── szl_flagship.yaml       
 ├── src/wstts/
 │   ├── config.py               # Pydantic v2 typed configuration schema
 │   ├── text/                   # Pluggable normalizers (hsb.py, szl.py) & sentence picker
@@ -152,7 +150,8 @@ colab run --gpu L4 --timeout 0 scripts/remote_eval.py \
 
 - [x] **Stage 1 (v1 Pilot):** Leak-free 24 kHz `hsb` dataset prep, phonetic vocab extension, F5-TTS L4 BF16 fine-tuning, automated 3-way hold-out evaluation (`Baseline` vs. `Fine-tuned v1` vs. `Human GT Ceiling`), CLI, Gradio app, and static GitHub Pages showcase.
 - [ ] **Stage 1 (v2 Polish):** Force-reinitialize all target diacritics (`ě, ó, ń` Pinyin collision fix), higher LR (`3e-5`–`5e-5`), faster EMA schedule, and speaker-balanced sampling (`cyril`/`korla`).
-- [ ] **Stage 2 (Flagship Silesian):** Record/curate Silesian (`szl`) speaker dataset using `wstts.text.sentence_picker`, force-reinitialize `ō` + ślabikŏrz diacritics (`ã, ŏ, ō, ô, õ`), fine-tune F5-TTS, and wire end-to-end Speech-to-Speech (`faster-whisper` PL → `translategemma-4b-it-pol-szl-qlora` → F5-TTS).
+
+
 
 ## License
 
