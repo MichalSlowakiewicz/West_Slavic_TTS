@@ -16,10 +16,10 @@ build/
 htmlcov/
 
 # Data, cache, and model artifacts
-.cache/
-data/
-reports/*.json
-reports/*.html
+/.cache/
+/data/
+/reports/*.json
+/reports/*.html
 *.wav
 *.flac
 *.mp3
