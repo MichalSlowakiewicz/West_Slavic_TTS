@@ -1,0 +1,74 @@
+"""Unit tests for F5-TTS trainer wrapper command generation and dry-run paths."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from wstts.config import load_config
+from wstts.model.trainer_wrapper import (
+    TrainerPaths,
+    build_finetune_command,
+    build_prepare_arrow_command,
+    run_training,
+)
+
+CONFIG_DIR = Path(__file__).resolve().parent.parent / "configs"
+
+
+def test_build_finetune_command_hsb_pilot_l4(tmp_path: Path) -> None:
+    cfg = load_config(CONFIG_DIR / "hsb_pilot.yaml")
+    paths = TrainerPaths.from_config(cfg, workdir_override=tmp_path)
+    cmd = build_finetune_command(
+        cfg=cfg,
+        paths=paths,
+        finetune_script=Path("f5_tts/train/finetune_cli.py"),
+        pretrain_ckpt=paths.extended_ckpt_path,
+    )
+    assert cmd[:6] == [
+        "accelerate",
+        "launch",
+        "--num_processes",
+        "1",
+        "--mixed_precision",
+        "bf16",
+    ]
+    assert "--batch_size_type" in cmd
+    assert cmd[cmd.index("--batch_size_type") + 1] == "frame"
+    assert cmd[cmd.index("--batch_size_per_gpu") + 1] == "3200"
+    assert cmd[cmd.index("--learning_rate") + 1] == "1e-05"
+    assert cmd[cmd.index("--tokenizer") + 1] == "custom"
+    assert cmd[cmd.index("--tokenizer_path") + 1] == str(paths.extended_vocab_path)
+    assert cmd[cmd.index("--logger") + 1] == "wandb"
+    assert "--finetune" in cmd
+    assert "--log_samples" in cmd
+
+
+def test_build_finetune_command_hsb_sanity_t4(tmp_path: Path) -> None:
+    cfg = load_config(CONFIG_DIR / "hsb_sanity.yaml")
+    paths = TrainerPaths.from_config(cfg, workdir_override=tmp_path)
+    cmd = build_finetune_command(
+        cfg=cfg,
+        paths=paths,
+        finetune_script=Path("f5_tts/train/finetune_cli.py"),
+        pretrain_ckpt=paths.extended_ckpt_path,
+    )
+    assert cmd[cmd.index("--mixed_precision") + 1] == "fp16"
+    assert cmd[cmd.index("--batch_size_per_gpu") + 1] == "1600"
+    assert cmd[cmd.index("--grad_accumulation_steps") + 1] == "2"
+    assert cmd[cmd.index("--logger") + 1] == "none"
+
+
+def test_prepare_arrow_cmd_and_dry_run(tmp_path: Path) -> None:
+    cfg = load_config(CONFIG_DIR / "hsb_pilot.yaml")
+    paths = TrainerPaths.from_config(cfg, workdir_override=tmp_path)
+    prep_cmd = build_prepare_arrow_command(
+        prepare_script=Path("prepare_csv_wavs.py"),
+        prepared_data_dir=paths.prepared_data_dir,
+        f5_data_dir=paths.f5_data_dir,
+    )
+    assert prep_cmd[-2:] == ["--tokenizer", "char"]
+
+    summary = run_training(cfg=cfg, workdir_override=tmp_path, dry_run=True)
+    assert summary["dry_run"] is True
+    assert summary["experiment_name"] == "hsb_pilot_f5_l4"
+    assert "--finetune" in summary["finetune_command"]

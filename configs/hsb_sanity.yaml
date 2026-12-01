@@ -1,0 +1,96 @@
+experiment_name: hsb_sanity_overfit
+
+dataset:
+  hf_repo_id: Korla/nahrawanja-tts
+  speakers:
+    - korla
+    - cyril
+  target_hf_repo_id: null
+  val_size: 4
+  test_size: 4
+  seed: 42
+  min_duration_sec: 0.8
+  max_duration_sec: 15.0
+  min_chars_per_sec: 4.0
+  max_chars_per_sec: 28.0
+  max_silence_ratio: 0.45
+  max_clip_ratio: 0.001
+
+audio:
+  sample_rate: 24000
+  channels: 1
+  subtype: PCM_16
+  target_lufs: -23.0
+  peak_limit_dbfs: -1.0
+  trim_silence: true
+  silence_threshold_db: -45.0
+  silence_pad_ms: 80
+
+text:
+  language: hsb
+  normalizer: hsb
+  unicode_form: NFC
+  lowercase: false
+  target_diacritics:
+    - č
+    - ć
+    - ě
+    - ł
+    - ń
+    - ó
+    - ř
+    - š
+    - ź
+    - ž
+  diacritic_init_map:
+    č: c
+    ć: c
+    ě: e
+    ł: l
+    ń: n
+    ó: o
+    ř: r
+    š: s
+    ź: z
+    ž: z
+    Č: C
+    Ć: C
+    Ě: E
+    Ł: L
+    Ń: N
+    Ó: O
+    Ř: R
+    Š: S
+    Ź: Z
+    Ž: Z
+
+model:
+  base_model_name: F5TTS_v1_Base
+  hf_base_repo: SWivid/F5-TTS
+  vocoder: vocos
+  extend_vocab: true
+  checkpoint_hf_repo: null
+
+training:
+  gpu_target: T4
+  precision: fp16
+  batch_size_type: frame
+  batch_size_per_gpu: 1600
+  grad_accumulation_steps: 2
+  learning_rate: 1.0e-5
+  num_warmup_updates: 50
+  epochs: 30
+  max_steps: 500
+  save_per_updates: 250
+  eval_per_updates: 250
+  use_ema_after_updates: 999999
+  workdir: /content/work
+  wandb_project: west-slavic-tts
+  wandb_enabled: false
+  max_samples: 20
+
+eval:
+  asr_model_id: zalozbadev/whisper-large-v3-turbo-hsb-aug-v2
+  asr_fallback_model_id: Korla/whisper-large-v3-turbo-hsb-v1
+  speaker_encoder_model: microsoft/wavlm-base-plus-sv
+  ab_report_samples: 4
