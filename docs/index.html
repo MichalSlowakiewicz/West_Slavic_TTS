@@ -30,13 +30,23 @@
     h2 { margin: 32px 0 12px; font-size: 1.25rem; color: var(--accent); }
     .subtitle { color: var(--muted); margin: 0 0 20px; font-size: 0.96rem; }
     .notice {
-      background: #172554;
-      border: 1px solid #1d4ed8;
-      border-radius: 10px;
-      padding: 12px 16px;
+      background: #451a03;
+      border: 1px solid #d97706;
+      border-radius: 12px;
+      padding: 16px 20px;
       margin-bottom: 24px;
       font-size: 0.92rem;
     }
+    .notice-title {
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: #fcd34d;
+      margin-bottom: 8px;
+      letter-spacing: 0.02em;
+    }
+    .notice p { margin: 0 0 8px; }
+    .notice ul { margin: 6px 0 0; padding-left: 20px; }
+    .notice li { margin-bottom: 4px; }
     table {
       width: 100%;
       border-collapse: collapse;
@@ -60,10 +70,11 @@
       letter-spacing: 0.04em;
     }
     .hi { color: var(--good); font-weight: 700; }
+    .muted { color: var(--muted); }
     .dia {
       background: var(--dia-bg);
       color: #7dd3fc;
-      padding: 0 2px;
+      padding: 0 3px;
       border-radius: 3px;
       font-weight: 600;
     }
@@ -78,7 +89,7 @@
       border-radius: 6px;
       padding: 5px 10px;
     }
-    code { color: var(--accent); }
+    code { color: #7dd3fc; }
     footer {
       margin-top: 40px;
       color: var(--muted);
@@ -91,23 +102,67 @@
   <div class="container">
     <h1>West-Slavic F5-TTS — Audio Showcase (HSB)</h1>
     <p class="subtitle">Experiment: hsb_pilot_f5_l4 · Base: F5TTS_v1_Base · Extended vocab with phonetic embedding initialization</p>
-    <div class="notice"><strong>Status:</strong> Szablon strony demonstracyjnej gotowy. Metryki i klipy audio zostaną uzupełnione automatycznie przez <code>wstts.eval.export_pages</code> po zakończeniu ewaluacji hold-out na Colab L4.</div>
+    
+        <div class="notice">
+          <div class="notice-title">
+            PRELIMINARY RESULTS (v1 — Work in Progress)
+          </div>
+          <p>
+            The metrics and audio clips below come from the <strong>first preliminary Upper Sorbian
+            fine-tuning pilot (v1, 3,750 steps, <code>lr=1e-5</code>, ~1.25 h of speech)</strong>
+            and are actively being improved. While v1 already shows a major jump over zero-shot
+            <code>F5TTS_v1_Base</code> (CER 58.0% → 7.2%, DER 92.8% → 17.3%), diagnostics uncovered
+            three specific limitations scheduled for v2:
+          </p>
+          <ul>
+            <li><strong>EMA weight lag (<code>beta=0.9999</code>):</strong> after 3,750 steps,
+              ~69% of <code>ema_model</code> still reflects the English/Chinese base weights; v1
+              results therefore use raw weights (<code>--no-ema</code>).</li>
+            <li><strong>Mandarin Pinyin tone collision (<code>ě, ó, ń</code>):</strong> these three
+              characters already existed in <code>F5TTS_v1_Base</code> as Chinese Pinyin tones, so
+              their embeddings resisted shifting at <code>lr=1e-5</code> (28.6–66.7% error, whereas
+              purely Slavic <code>ź, ž, č, ć, ř</code> dropped to 2.6–13.0%). In v2 we will
+              force-reinitialize all target diacritics from Latin phonetic bases
+              (<code>e, o, n</code>) — the same safeguard protects <code>ō</code> in Stage 2
+              (Silesian).</li>
+            <li><strong>Speaker imbalance:</strong> <code>cyril</code> has only 119 training clips
+              vs. 714 for <code>korla</code> (explaining Cyril's slightly higher CER/DER).</li>
+          </ul>
+        </div>
+        
 
-    <h2>1. Quantitative Hold-Out Results (80 Test Sentences: Before vs. After)</h2>
+    <h2>1. Quantitative Hold-Out Results (80 Test Sentences: Before vs. After vs. Human)</h2>
     <table>
       <thead>
         <tr>
           <th>Metric</th>
           <th>Baseline: F5TTS_v1_Base (0 steps)</th>
-          <th>Fine-tuned HSB F5-TTS</th>
+          <th>Fine-tuned HSB v1 (--no-ema)</th>
+          <th>Human GT (ASR Ceiling)</th>
         </tr>
       </thead>
       <tbody>
-        <tr><td>Corpus WER (Whisper HSB) ↓</td><td>Pending</td><td class='hi'>Pending</td></tr><tr><td>Corpus CER (Whisper HSB) ↓</td><td>Pending</td><td class='hi'>Pending</td></tr><tr><td>Diacritic Error Rate (10 chars) ↓</td><td>Pending</td><td class='hi'>Pending</td></tr><tr><td>UTMOS Naturalness (1–5) ↑</td><td>Pending</td><td class='hi'>Pending</td></tr><tr><td>Speaker Similarity (WavLM) ↑</td><td>Pending</td><td class='hi'>Pending</td></tr><tr><td>Real-Time Factor (RTF) ↓</td><td>Pending</td><td class='hi'>Pending</td></tr>
+        <tr><td>Corpus WER (Whisper HSB) ↓</td><td>110.1%</td><td class='hi'>24.4%</td><td class='muted'>0.4%</td></tr><tr><td>Corpus CER (Whisper HSB) ↓</td><td>58.0%</td><td class='hi'>7.2%</td><td class='muted'>0.1%</td></tr><tr><td>Diacritic Error Rate (10 chars, n=444) ↓</td><td>92.8%</td><td class='hi'>17.3%</td><td class='muted'>0.0%</td></tr><tr><td>UTMOS Naturalness (1–5) ↑</td><td>3.77</td><td class='hi'>3.80</td><td class='muted'>3.82</td></tr><tr><td>Speaker Similarity (WavLM) ↑</td><td>0.947</td><td class='hi'>0.968</td><td class='muted'>1.000</td></tr><tr><td>Real-Time Factor (median, L4) ↓</td><td>0.275</td><td class='hi'>0.277</td><td class='muted'>—</td></tr>
       </tbody>
     </table>
 
-    <h2>2. Hold-Out Audio Samples (Ground Truth vs. Baseline vs. Fine-Tuned)</h2>
+    
+        <h2>2. Per-Diacritic Error Rate Breakdown (Hold-Out Test)</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Diacritic</th>
+              <th>Occurrences (n)</th>
+              <th>Base F5-TTS (0 steps)</th>
+              <th>Fine-tuned HSB v1 (--no-ema)</th>
+              <th>Human GT Ceiling</th>
+            </tr>
+          </thead>
+          <tbody><tr><td><span class='dia'>č</span></td><td>32</td><td>100.0%</td><td class='hi'>9.4%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ć</span></td><td>58</td><td>94.8%</td><td class='hi'>10.3%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ě</span></td><td>91</td><td>89.0%</td><td class='hi'>28.6%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ł</span></td><td>38</td><td>92.1%</td><td class='hi'>15.8%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ń</span></td><td>6</td><td>100.0%</td><td class='hi'>66.7%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ó</span></td><td>37</td><td>91.9%</td><td class='hi'>32.4%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ř</span></td><td>23</td><td>100.0%</td><td class='hi'>13.0%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>š</span></td><td>76</td><td>98.7%</td><td class='hi'>15.8%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ź</span></td><td>38</td><td>79.0%</td><td class='hi'>2.6%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ž</span></td><td>45</td><td>91.1%</td><td class='hi'>8.9%</td><td class='muted'>0.0%</td></tr></tbody>
+        </table>
+        
+
+    <h2>3. Hold-Out Audio Samples (Ground Truth vs. Baseline vs. Fine-Tuned v1)</h2>
     <table>
       <thead>
         <tr>
@@ -115,7 +170,7 @@
           <th>Upper Sorbian Target Text</th>
           <th>Ground Truth</th>
           <th>Base F5-TTS (0 steps)</th>
-          <th>Fine-tuned HSB F5-TTS</th>
+          <th>Fine-tuned HSB v1 (--no-ema)</th>
         </tr>
       </thead>
       <tbody>
@@ -123,65 +178,65 @@
             <tr>
               <td class="id-col">#1<br><code>cyril</code><br><small>uzlslcddwnzp</small></td>
               <td class="text-col">Jutry s<span class="dia">ł</span>u<span class="dia">š</span>achu hi<span class="dia">ž</span>o z dawnych <span class="dia">č</span>asow <span class="dia">č</span><span class="dia">ł</span>owjeskeho <span class="dia">ž</span>iwjenja do najwjet<span class="dia">š</span>ich swjed<span class="dia">ź</span>enjow l<span class="dia">ě</span>ta.</td>
-              <td><span class="pending-pill">GT audio (after export)</span></td>
-              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
-              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+              <td><audio controls preload="none" src="audio/gt/01_cyril_uzlslcddwn.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/base/01_cyril_uzlslcddwn.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/ft/01_cyril_uzlslcddwn.wav"></audio></td>
             </tr>
             
             <tr>
               <td class="id-col">#2<br><code>korla</code><br><small>rnvatnnpzatd</small></td>
               <td class="text-col">Scy<span class="dia">ł</span>a m<span class="dia">ó</span><span class="dia">ž</span>achu d<span class="dia">ź</span><span class="dia">ě</span><span class="dia">ć</span>i prjedy w<span class="dia">š</span>itko trjeba<span class="dia">ć</span> stare knefle, pisane kamu<span class="dia">š</span>ki, <span class="dia">š</span>kle<span class="dia">ń</span><span class="dia">č</span>ane <span class="dia">č</span>rjopy, pr<span class="dia">ó</span>zdne tyzy.</td>
-              <td><span class="pending-pill">GT audio (after export)</span></td>
-              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
-              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+              <td><audio controls preload="none" src="audio/gt/02_korla_rnvatnnpza.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/base/02_korla_rnvatnnpza.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/ft/02_korla_rnvatnnpza.wav"></audio></td>
             </tr>
             
             <tr>
               <td class="id-col">#3<br><code>cyril</code><br><small>lrrxzygxlkhk</small></td>
               <td class="text-col">Haj, woprawd<span class="dia">ź</span>e zwjet<span class="dia">š</span>a so w tajkim pad<span class="dia">ź</span>e n<span class="dia">ě</span>kajka <span class="dia">ž</span><span class="dia">ó</span>nka sp<span class="dia">ě</span><span class="dia">š</span>ni<span class="dia">š</span>o ke kwasowanju rozsud<span class="dia">ź</span>i.</td>
-              <td><span class="pending-pill">GT audio (after export)</span></td>
-              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
-              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+              <td><audio controls preload="none" src="audio/gt/03_cyril_lrrxzygxlk.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/base/03_cyril_lrrxzygxlk.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/ft/03_cyril_lrrxzygxlk.wav"></audio></td>
             </tr>
             
             <tr>
               <td class="id-col">#4<br><code>korla</code><br><small>xihwfckswvfg</small></td>
               <td class="text-col">Alfredowy k<span class="dia">ó</span><span class="dia">ń</span> pak so tak nastr<span class="dia">ó</span><span class="dia">ž</span>i, zo <span class="dia">ć</span><span class="dia">ě</span>rje<span class="dia">š</span>e z j<span class="dia">ě</span>charjom p<span class="dia">ř</span>ez p<span class="dia">ó</span>dlanske b<span class="dia">ě</span>rni<span class="dia">š</span><span class="dia">ć</span>o, wulku mr<span class="dia">ó</span><span class="dia">č</span>el procha zawostajiw<span class="dia">š</span>i.</td>
-              <td><span class="pending-pill">GT audio (after export)</span></td>
-              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
-              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+              <td><audio controls preload="none" src="audio/gt/04_korla_xihwfckswv.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/base/04_korla_xihwfckswv.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/ft/04_korla_xihwfckswv.wav"></audio></td>
             </tr>
             
             <tr>
               <td class="id-col">#5<br><code>cyril</code><br><small>maphwbgjguxa</small></td>
               <td class="text-col">Ale ma<span class="dia">ł</span>a ruka ros<span class="dia">ć</span>e te<span class="dia">ž</span> a bud<span class="dia">ź</span>e pozd<span class="dia">ź</span>i<span class="dia">š</span>o tak wulka ka<span class="dia">ž</span> nanowa abo ma<span class="dia">ć</span>erna.</td>
-              <td><span class="pending-pill">GT audio (after export)</span></td>
-              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
-              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+              <td><audio controls preload="none" src="audio/gt/05_cyril_maphwbgjgu.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/base/05_cyril_maphwbgjgu.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/ft/05_cyril_maphwbgjgu.wav"></audio></td>
             </tr>
             
             <tr>
               <td class="id-col">#6<br><code>korla</code><br><small>nkogitpojjqb</small></td>
               <td class="text-col">A w<span class="dia">š</span>itcy, kot<span class="dia">ř</span>y<span class="dia">ž</span> pjenjezy dad<span class="dia">ź</span>a, m<span class="dia">ó</span><span class="dia">ž</span>a wo zwi<span class="dia">č</span>njenju areala p<span class="dia">ř</span>i a na j<span class="dia">ě</span>zorje sobu rozsud<span class="dia">ź</span>i<span class="dia">ć</span>.</td>
-              <td><span class="pending-pill">GT audio (after export)</span></td>
-              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
-              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+              <td><audio controls preload="none" src="audio/gt/06_korla_nkogitpojj.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/base/06_korla_nkogitpojj.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/ft/06_korla_nkogitpojj.wav"></audio></td>
             </tr>
             
             <tr>
               <td class="id-col">#7<br><code>cyril</code><br><small>bwbytgjlddxh</small></td>
               <td class="text-col">Sm<span class="dia">ě</span>d<span class="dia">ź</span>a so hord<span class="dia">ź</span>i<span class="dia">ć</span> Njeje to <span class="dia">š</span>warne hn<span class="dia">ě</span><span class="dia">ž</span>ko?</td>
-              <td><span class="pending-pill">GT audio (after export)</span></td>
-              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
-              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+              <td><audio controls preload="none" src="audio/gt/07_cyril_bwbytgjldd.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/base/07_cyril_bwbytgjldd.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/ft/07_cyril_bwbytgjldd.wav"></audio></td>
             </tr>
             
             <tr>
               <td class="id-col">#8<br><code>korla</code><br><small>bezfqfckkwau</small></td>
               <td class="text-col"><span class="dia">Č</span>im wusp<span class="dia">ě</span><span class="dia">š</span>ni<span class="dia">š</span>i bud<span class="dia">ź</span>emy, <span class="dia">ć</span>im rje<span class="dia">ń</span><span class="dia">š</span>e za n<span class="dia">ě</span><span class="dia">š</span>to l<span class="dia">ě</span>t Wa<span class="dia">š</span>e ch<span class="dia">ě</span><span class="dia">ž</span>ki.</td>
-              <td><span class="pending-pill">GT audio (after export)</span></td>
-              <td><span class="pending-pill">Base F5-TTS (pending)</span></td>
-              <td><span class="pending-pill">Fine-tuned HSB (pending)</span></td>
+              <td><audio controls preload="none" src="audio/gt/08_korla_bezfqfckkw.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/base/08_korla_bezfqfckkw.wav"></audio></td>
+              <td><audio controls preload="none" src="audio/ft/08_korla_bezfqfckkw.wav"></audio></td>
             </tr>
             
       </tbody>

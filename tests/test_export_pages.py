@@ -69,12 +69,38 @@ def test_export_github_pages_with_gt_base_and_ft_audio(tmp_path: Path) -> None:
 
     base_asr = tmp_path / "base_asr.json"
     base_asr.write_text(
-        json.dumps({"corpus_wer": 0.62, "corpus_cer": 0.35, "corpus_diacritic_error_rate": 0.48}),
+        json.dumps(
+            {
+                "corpus_wer": 0.62,
+                "corpus_cer": 0.35,
+                "corpus_diacritic_error_rate": 0.48,
+                "per_diacritic": {"č": {"ref_count": 10, "error_rate": 0.9}},
+            }
+        ),
         encoding="utf-8",
     )
     ft_asr = tmp_path / "ft_asr.json"
     ft_asr.write_text(
-        json.dumps({"corpus_wer": 0.14, "corpus_cer": 0.05, "corpus_diacritic_error_rate": 0.07}),
+        json.dumps(
+            {
+                "corpus_wer": 0.14,
+                "corpus_cer": 0.05,
+                "corpus_diacritic_error_rate": 0.07,
+                "per_diacritic": {"č": {"ref_count": 10, "error_rate": 0.1}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    gt_asr = tmp_path / "gt_asr.json"
+    gt_asr.write_text(
+        json.dumps(
+            {
+                "corpus_wer": 0.004,
+                "corpus_cer": 0.001,
+                "corpus_diacritic_error_rate": 0.0,
+                "per_diacritic": {"č": {"ref_count": 10, "error_rate": 0.0}},
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -88,11 +114,15 @@ def test_export_github_pages_with_gt_base_and_ft_audio(tmp_path: Path) -> None:
         ft_synth_dir=ft_dir,
         base_asr_json=base_asr,
         ft_asr_json=ft_asr,
+        gt_asr_json=gt_asr,
         num_samples=4,
     )
     html_text = index_path.read_text(encoding="utf-8")
+    assert "PRELIMINARY / PENDING RESULTS" in html_text
     assert "62.0%" in html_text
     assert "14.0%" in html_text
+    assert "0.4%" in html_text
+    assert "Per-Diacritic Error Rate Breakdown" in html_text
     assert "audio/gt/01_korla_u01.wav" in html_text
     assert "audio/base/01_korla_u01.wav" in html_text
     assert "audio/ft/01_korla_u01.wav" in html_text

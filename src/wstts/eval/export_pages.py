@@ -59,7 +59,6 @@ def select_representative_test_samples(
     chosen: list[dict[str, Any]] = []
     cursors = {spk: 0 for spk in speakers}
 
-    # Round-robin across speakers so both Korla and Cyril are well-represented
     while len(chosen) < count:
         progressed = False
         for spk in speakers:
@@ -105,36 +104,115 @@ def render_pages_html(
     target_diacritics: Sequence[str],
     base_metrics: dict[str, float | None] | None = None,
     ft_metrics: dict[str, float | None] | None = None,
-    placeholder_notice: bool = False,
+    gt_metrics: dict[str, float | None] | None = None,
+    per_diacritic_rows: Sequence[dict[str, Any]] = (),
+    preliminary_notice: bool = True,
 ) -> str:
     """Render a self-contained responsive HTML page for GitHub Pages (`docs/index.html`)."""
     bm = base_metrics or {}
     fm = ft_metrics or {}
+    gm = gt_metrics or {}
 
-    banner_html = (
-        '<div class="notice"><strong>Status:</strong> Szablon strony demonstracyjnej gotowy. '
-        "Metryki i klipy audio zostaną uzupełnione automatycznie przez "
-        "<code>wstts.eval.export_pages</code> po zakończeniu ewaluacji hold-out na Colab L4.</div>"
-        if placeholder_notice
-        else ""
-    )
+    banner_html = ""
+    if preliminary_notice:
+        banner_html = """
+        <div class="notice">
+          <div class="notice-title">
+            ⚠️ PRELIMINARY / PENDING RESULTS (v1 Pilot — Work in Progress)
+          </div>
+          <p>
+            The metrics and audio clips below come from the <strong>first preliminary Upper Sorbian
+            fine-tuning pilot (v1, 3,750 steps, <code>lr=1e-5</code>, ~1.25 h of speech)</strong>
+            and are actively being improved. While v1 already shows a major jump over zero-shot
+            <code>F5TTS_v1_Base</code> (CER 58.0% → 7.2%, DER 92.8% → 17.3%), diagnostics uncovered
+            three specific limitations scheduled for v2:
+          </p>
+          <ul>
+            <li><strong>EMA weight lag (<code>beta=0.9999</code>):</strong> after 3,750 steps,
+              ~69% of <code>ema_model</code> still reflects the English/Chinese base weights; v1
+              results therefore use raw weights (<code>--no-ema</code>).</li>
+            <li><strong>Mandarin Pinyin tone collision (<code>ě, ó, ń</code>):</strong> these three
+              characters already existed in <code>F5TTS_v1_Base</code> as Chinese Pinyin tones, so
+              their embeddings resisted shifting at <code>lr=1e-5</code> (28.6–66.7% error, whereas
+              purely Slavic <code>ź, ž, č, ć, ř</code> dropped to 2.6–13.0%). In v2 we will
+              force-reinitialize all target diacritics from Latin phonetic bases
+              (<code>e, o, n</code>) — the same safeguard protects <code>ō</code> in Stage 2
+              (Silesian).</li>
+            <li><strong>Speaker imbalance:</strong> <code>cyril</code> has only 119 training clips
+              vs. 714 for <code>korla</code> (explaining Cyril's slightly higher CER/DER).</li>
+          </ul>
+        </div>
+        """
 
     metric_rows = [
-        ("Corpus WER (Whisper HSB) ↓", _fmt_pct(bm.get("wer")), _fmt_pct(fm.get("wer"))),
-        ("Corpus CER (Whisper HSB) ↓", _fmt_pct(bm.get("cer")), _fmt_pct(fm.get("cer"))),
-        ("Diacritic Error Rate (10 chars) ↓", _fmt_pct(bm.get("der")), _fmt_pct(fm.get("der"))),
-        ("UTMOS Naturalness (1–5) ↑", _fmt_num(bm.get("utmos"), 2), _fmt_num(fm.get("utmos"), 2)),
+        (
+            "Corpus WER (Whisper HSB) ↓",
+            _fmt_pct(bm.get("wer")),
+            _fmt_pct(fm.get("wer")),
+            _fmt_pct(gm.get("wer")),
+        ),
+        (
+            "Corpus CER (Whisper HSB) ↓",
+            _fmt_pct(bm.get("cer")),
+            _fmt_pct(fm.get("cer")),
+            _fmt_pct(gm.get("cer")),
+        ),
+        (
+            "Diacritic Error Rate (10 chars, n=444) ↓",
+            _fmt_pct(bm.get("der")),
+            _fmt_pct(fm.get("der")),
+            _fmt_pct(gm.get("der")),
+        ),
+        (
+            "UTMOS Naturalness (1–5) ↑",
+            _fmt_num(bm.get("utmos"), 2),
+            _fmt_num(fm.get("utmos"), 2),
+            _fmt_num(gm.get("utmos"), 2),
+        ),
         (
             "Speaker Similarity (WavLM) ↑",
             _fmt_num(bm.get("speaker_similarity"), 3),
             _fmt_num(fm.get("speaker_similarity"), 3),
+            _fmt_num(gm.get("speaker_similarity"), 3),
         ),
-        ("Real-Time Factor (RTF) ↓", _fmt_num(bm.get("rtf"), 3), _fmt_num(fm.get("rtf"), 3)),
+        (
+            "Real-Time Factor (median, L4) ↓",
+            _fmt_num(bm.get("rtf"), 3),
+            _fmt_num(fm.get("rtf"), 3),
+            "—",
+        ),
     ]
     metrics_tbody = "".join(
-        f"<tr><td>{html.escape(label)}</td><td>{base_v}</td><td class='hi'>{ft_v}</td></tr>"
-        for label, base_v, ft_v in metric_rows
+        f"<tr><td>{html.escape(label)}</td><td>{base_v}</td>"
+        f"<td class='hi'>{ft_v}</td><td class='muted'>{gt_v}</td></tr>"
+        for label, base_v, ft_v, gt_v in metric_rows
     )
+
+    diacritic_section = ""
+    if per_diacritic_rows:
+        dia_rows_html = "".join(
+            f"<tr><td><span class='dia'>{html.escape(str(r['char']))}</span></td>"
+            f"<td>{r['ref_count']}</td>"
+            f"<td>{_fmt_pct(r.get('base_er'))}</td>"
+            f"<td class='hi'>{_fmt_pct(r.get('ft_er'))}</td>"
+            f"<td class='muted'>{_fmt_pct(r.get('gt_er'))}</td></tr>"
+            for r in per_diacritic_rows
+        )
+        diacritic_section = f"""
+        <h2>2. Per-Diacritic Error Rate Breakdown (Hold-Out Test)</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Diacritic</th>
+              <th>Occurrences (n)</th>
+              <th>Base F5-TTS (0 steps)</th>
+              <th>Fine-tuned HSB v1 (--no-ema)</th>
+              <th>Human GT Ceiling</th>
+            </tr>
+          </thead>
+          <tbody>{dia_rows_html}</tbody>
+        </table>
+        """
 
     sample_rows: list[str] = []
     for idx, sample in enumerate(samples, start=1):
@@ -146,12 +224,14 @@ def render_pages_html(
             <tr>
               <td class="id-col">#{idx}<br><code>{spk_esc}</code><br><small>{uid_esc}</small></td>
               <td class="text-col">{txt_html}</td>
-              <td>{_audio_cell(sample.gt_rel_src, "GT audio (after export)")}</td>
+              <td>{_audio_cell(sample.gt_rel_src, "GT audio (pending)")}</td>
               <td>{_audio_cell(sample.base_rel_src, "Base F5-TTS (pending)")}</td>
               <td>{_audio_cell(sample.ft_rel_src, "Fine-tuned HSB (pending)")}</td>
             </tr>
             """
         )
+
+    sec_num = "3" if per_diacritic_rows else "2"
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -185,13 +265,23 @@ def render_pages_html(
     h2 {{ margin: 32px 0 12px; font-size: 1.25rem; color: var(--accent); }}
     .subtitle {{ color: var(--muted); margin: 0 0 20px; font-size: 0.96rem; }}
     .notice {{
-      background: #172554;
-      border: 1px solid #1d4ed8;
-      border-radius: 10px;
-      padding: 12px 16px;
+      background: #451a03;
+      border: 1px solid #d97706;
+      border-radius: 12px;
+      padding: 16px 20px;
       margin-bottom: 24px;
       font-size: 0.92rem;
     }}
+    .notice-title {{
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: #fcd34d;
+      margin-bottom: 8px;
+      letter-spacing: 0.02em;
+    }}
+    .notice p {{ margin: 0 0 8px; }}
+    .notice ul {{ margin: 6px 0 0; padding-left: 20px; }}
+    .notice li {{ margin-bottom: 4px; }}
     table {{
       width: 100%;
       border-collapse: collapse;
@@ -215,10 +305,11 @@ def render_pages_html(
       letter-spacing: 0.04em;
     }}
     .hi {{ color: var(--good); font-weight: 700; }}
+    .muted {{ color: var(--muted); }}
     .dia {{
       background: var(--dia-bg);
       color: #7dd3fc;
-      padding: 0 2px;
+      padding: 0 3px;
       border-radius: 3px;
       font-weight: 600;
     }}
@@ -233,7 +324,7 @@ def render_pages_html(
       border-radius: 6px;
       padding: 5px 10px;
     }}
-    code {{ color: var(--accent); }}
+    code {{ color: #7dd3fc; }}
     footer {{
       margin-top: 40px;
       color: var(--muted);
@@ -248,13 +339,14 @@ def render_pages_html(
     <p class="subtitle">{html.escape(subtitle)}</p>
     {banner_html}
 
-    <h2>1. Quantitative Hold-Out Results (80 Test Sentences: Before vs. After)</h2>
+    <h2>1. Quantitative Hold-Out Results (80 Test Sentences: Before vs. After vs. Human)</h2>
     <table>
       <thead>
         <tr>
           <th>Metric</th>
           <th>Baseline: F5TTS_v1_Base (0 steps)</th>
-          <th>Fine-tuned HSB F5-TTS</th>
+          <th>Fine-tuned HSB v1 (--no-ema)</th>
+          <th>Human GT (ASR Ceiling)</th>
         </tr>
       </thead>
       <tbody>
@@ -262,7 +354,9 @@ def render_pages_html(
       </tbody>
     </table>
 
-    <h2>2. Hold-Out Audio Samples (Ground Truth vs. Baseline vs. Fine-Tuned)</h2>
+    {diacritic_section}
+
+    <h2>{sec_num}. Hold-Out Audio Samples (Ground Truth vs. Baseline vs. Fine-Tuned v1)</h2>
     <table>
       <thead>
         <tr>
@@ -270,7 +364,7 @@ def render_pages_html(
           <th>Upper Sorbian Target Text</th>
           <th>Ground Truth</th>
           <th>Base F5-TTS (0 steps)</th>
-          <th>Fine-tuned HSB F5-TTS</th>
+          <th>Fine-tuned HSB v1 (--no-ema)</th>
         </tr>
       </thead>
       <tbody>
@@ -309,8 +403,42 @@ def _extract_summary_metrics(
         ac = json.loads(acoustic_path.read_text(encoding="utf-8"))
         out["utmos"] = ac.get("utmos", {}).get("mean")
         out["speaker_similarity"] = ac.get("speaker_similarity", {}).get("mean")
-        out["rtf"] = ac.get("rtf", {}).get("mean")
+        out["rtf"] = ac.get("rtf", {}).get("median") or ac.get("rtf", {}).get("mean")
     return out
+
+
+def _extract_per_diacritic_table(
+    diacritics: Sequence[str],
+    base_asr: Path | None,
+    ft_asr: Path | None,
+    gt_asr: Path | None,
+) -> list[dict[str, Any]]:
+    def _load(p: Path | None) -> dict[str, Any]:
+        if p is not None and p.is_file():
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            return dict(raw.get("per_diacritic", {}))
+        return {}
+
+    b_map = _load(base_asr)
+    f_map = _load(ft_asr)
+    g_map = _load(gt_asr)
+    if not b_map and not f_map:
+        return []
+
+    rows: list[dict[str, Any]] = []
+    for ch in diacritics:
+        dl = ch.lower()
+        ref_n = int((f_map.get(dl) or b_map.get(dl) or {}).get("ref_count", 0))
+        rows.append(
+            {
+                "char": dl,
+                "ref_count": ref_n,
+                "base_er": b_map.get(dl, {}).get("error_rate"),
+                "ft_er": f_map.get(dl, {}).get("error_rate"),
+                "gt_er": g_map.get(dl, {}).get("error_rate"),
+            }
+        )
+    return rows
 
 
 def _find_wav(root: Path | None, speaker: str, utt_id: str, rel_hint: str) -> Path | None:
@@ -338,8 +466,11 @@ def export_github_pages(
     base_acoustic_json: str | Path | None = None,
     ft_asr_json: str | Path | None = None,
     ft_acoustic_json: str | Path | None = None,
+    gt_asr_json: str | Path | None = None,
+    gt_acoustic_json: str | Path | None = None,
     num_samples: int = 8,
     placeholder: bool = False,
+    preliminary_notice: bool = True,
 ) -> Path:
     """Export `docs/index.html` and optional showcase WAVs (`docs/audio/{gt,base,ft}/`)."""
     docs_root = Path(output_dir)
@@ -397,13 +528,21 @@ def export_github_pages(
             )
         )
 
+    base_asr_p = Path(base_asr_json) if base_asr_json else None
+    ft_asr_p = Path(ft_asr_json) if ft_asr_json else None
+    gt_asr_p = Path(gt_asr_json) if gt_asr_json else None
+
     base_metrics = _extract_summary_metrics(
-        Path(base_asr_json) if base_asr_json else None,
-        Path(base_acoustic_json) if base_acoustic_json else None,
+        base_asr_p, Path(base_acoustic_json) if base_acoustic_json else None
     )
     ft_metrics = _extract_summary_metrics(
-        Path(ft_asr_json) if ft_asr_json else None,
-        Path(ft_acoustic_json) if ft_acoustic_json else None,
+        ft_asr_p, Path(ft_acoustic_json) if ft_acoustic_json else None
+    )
+    gt_metrics = _extract_summary_metrics(
+        gt_asr_p, Path(gt_acoustic_json) if gt_acoustic_json else None
+    )
+    per_dia = _extract_per_diacritic_table(
+        cfg.text.target_diacritics, base_asr_p, ft_asr_p, gt_asr_p
     )
 
     html_doc = render_pages_html(
@@ -416,7 +555,9 @@ def export_github_pages(
         target_diacritics=cfg.text.target_diacritics,
         base_metrics=base_metrics,
         ft_metrics=ft_metrics,
-        placeholder_notice=placeholder or (ft_root is None and base_root is None),
+        gt_metrics=gt_metrics,
+        per_diacritic_rows=per_dia,
+        preliminary_notice=preliminary_notice,
     )
     index_path = docs_root / "index.html"
     index_path.write_text(html_doc, encoding="utf-8")
@@ -443,12 +584,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-acoustic-json", default=None)
     parser.add_argument("--ft-asr-json", default=None)
     parser.add_argument("--ft-acoustic-json", default=None)
+    parser.add_argument("--gt-asr-json", default=None)
+    parser.add_argument("--gt-acoustic-json", default=None)
     parser.add_argument("--num-samples", type=int, default=8)
-    parser.add_argument(
-        "--placeholder",
-        action="store_true",
-        help="Generate template HTML without copying WAV audio yet.",
-    )
+    parser.add_argument("--placeholder", action="store_true")
+    parser.add_argument("--final", action="store_true", help="Hide preliminary results banner.")
     args = parser.parse_args(argv)
 
     cfg = load_config(args.config)
@@ -463,8 +603,11 @@ def main(argv: list[str] | None = None) -> int:
         base_acoustic_json=args.base_acoustic_json,
         ft_asr_json=args.ft_asr_json,
         ft_acoustic_json=args.ft_acoustic_json,
+        gt_asr_json=args.gt_asr_json,
+        gt_acoustic_json=args.gt_acoustic_json,
         num_samples=args.num_samples,
         placeholder=args.placeholder,
+        preliminary_notice=not args.final,
     )
     print(f"Exported GitHub Pages showcase: {index_path}")
     return 0
