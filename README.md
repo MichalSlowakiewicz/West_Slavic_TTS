@@ -1,7 +1,7 @@
 # West-Slavic TTS & Speech-to-Speech Pipeline (`wstts`)
 
 > [!WARNING]
-> ## 🚧 PENDING / PRELIMINARY RESULTS — v1 Pilot (Work in Progress)
+> ## PRELIMINARY RESULTS — v1 (Work in Progress)
 >
 > **The numbers and audio samples currently published in this repository represent the first preliminary fine-tuning run (`hsb` v1 pilot: 3,750 steps, `lr=1e-5`, ~1.25 h of speech) and are actively being improved.**
 >
