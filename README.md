@@ -152,9 +152,3 @@ colab run --gpu L4 --timeout 0 scripts/remote_eval.py \
 
 - [x] **Stage 1 (v1 Pilot):** Leak-free 24 kHz `hsb` dataset prep, phonetic vocab extension, F5-TTS L4 BF16 fine-tuning, automated 3-way hold-out evaluation (`Baseline` vs. `Fine-tuned v1` vs. `Human GT Ceiling`), CLI, Gradio app, and static GitHub Pages showcase.
 - [ ] **Stage 1 (v2 Polish):** Force-reinitialize all target diacritics (`ě, ó, ń` Pinyin collision fix), higher LR (`3e-5`–`5e-5`), faster EMA schedule, and speaker-balanced sampling (`cyril`/`korla`).
-
-
-
-## License
-
-MIT — see [pyproject.toml](pyproject.toml).
