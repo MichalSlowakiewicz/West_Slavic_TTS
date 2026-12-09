@@ -103,9 +103,11 @@ training:
   epochs: 125
   max_steps: null
   save_per_updates: 2000
+  last_per_updates: 1000
   keep_last_n: 8
   export_lightweight_safetensors: true
   export_dtype: bf16
+  live_hf_sync: true
   use_ema_after_updates: 6000
   workdir: /content/work
   wandb_project: west-slavic-tts

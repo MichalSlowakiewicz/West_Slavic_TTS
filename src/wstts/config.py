@@ -94,9 +94,11 @@ class TrainingConfig(BaseModel):
     epochs: int = Field(default=50, ge=1)
     max_steps: int | None = Field(default=None, gt=0)
     save_per_updates: int = Field(default=500, ge=1)
+    last_per_updates: int | None = Field(default=None, ge=1)
     keep_last_n: int = Field(default=3, ge=1)
     export_lightweight_safetensors: bool = True
     export_dtype: Literal["bf16", "fp16", "fp32"] = "bf16"
+    live_hf_sync: bool = True
     # Inference/metadata hint saved in run_metadata.json
     use_ema_after_updates: int = Field(default=2000, ge=0)
     workdir: str = "/content/work"

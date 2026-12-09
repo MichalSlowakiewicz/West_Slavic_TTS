@@ -9,6 +9,8 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -177,7 +179,7 @@ def build_finetune_command(
             "--save_per_updates",
             str(tr.save_per_updates),
             "--last_per_updates",
-            str(tr.save_per_updates),
+            str(tr.last_per_updates if tr.last_per_updates is not None else tr.save_per_updates),
             "--finetune",
             "--pretrain",
             str(pretrain_ckpt),
@@ -495,6 +497,37 @@ def select_checkpoints_for_upload(
     return selected_numbered + model_last
 
 
+def _file_signature(path: Path) -> tuple[int, int]:
+    """Return `(size_bytes, mtime_ns)` signature for checkpoint change detection."""
+    st = path.stat()
+    return (st.st_size, st.st_mtime_ns)
+
+
+def _squash_repo_history_safe(
+    api: Any,
+    repo_id: str,
+    commit_message: str = "Squash checkpoint history to reclaim LFS storage",
+) -> bool:
+    """Squash HF Hub git history so overwritten 5 GB `model_last.pt` blobs free quota."""
+    try:
+        api.super_squash_history(
+            repo_id=repo_id,
+            repo_type="model",
+            commit_message=commit_message,
+        )
+        print(
+            f"[trainer_wrapper] Squashed HF Hub history for '{repo_id}' to reclaim storage.",
+            flush=True,
+        )
+        return True
+    except Exception as exc:
+        print(
+            f"[trainer_wrapper] Warning: could not squash HF history ({exc}); continuing.",
+            flush=True,
+        )
+        return False
+
+
 def push_checkpoints_to_hub(
     cfg: ExperimentConfig,
     paths: TrainerPaths,
@@ -504,6 +537,11 @@ def push_checkpoints_to_hub(
     strip_intermediate_optimizer: bool = True,
     keep_last_n: int | None = None,
     vocab_extension_summary: dict[str, Any] | None = None,
+    only_files: list[Path] | None = None,
+    already_synced_signatures: dict[str, tuple[int, int]] | None = None,
+    squash_history: bool = True,
+    stage_subdir_name: str = "hf_upload_stage",
+    api: Any | None = None,
 ) -> str | None:
     """Stage checkpoints + vocab.txt + run_metadata.json and push to HF Hub.
 
@@ -511,14 +549,39 @@ def push_checkpoints_to_hub(
     - When `cfg.training.export_lightweight_safetensors` is enabled (default), each checkpoint
       also exports lightweight weights-only `_ema.safetensors` and `_raw.safetensors` files
       (intermediate `.pt` files are skipped to save storage, keeping 6-8+ checkpoints cleanly).
-    - Otherwise falls back to FP32 optimizer-stripped intermediate `.pt` files.
+    - When `squash_history=True` and `model_last.pt` is uploaded, squashes git history on HF Hub
+      so overwritten 5 GB `model_last.pt` blobs do not accumulate against private storage quota.
     - Redundant `pretrained_*` base copies are never re-uploaded.
     """
     repo_id = checkpoint_repo_id or cfg.model.checkpoint_hf_repo
     if not repo_id:
         return None
 
-    stage_dir = paths.root / "hf_upload_stage"
+    effective_keep = cfg.training.keep_last_n if keep_last_n is None else keep_last_n
+    if only_files is not None:
+        selected_ckpts = [p for p in only_files if p.is_file()]
+    else:
+        selected_ckpts = select_checkpoints_for_upload(paths.ckpt_dir, keep_last_n=effective_keep)
+
+    if already_synced_signatures is not None:
+        pending_ckpts = [
+            p
+            for p in selected_ckpts
+            if already_synced_signatures.get(p.name) != _file_signature(p)
+        ]
+        if not pending_ckpts:
+            print(
+                f"[trainer_wrapper] All checkpoints already synced to HF Hub '{repo_id}'.",
+                flush=True,
+            )
+            return f"https://huggingface.co/{repo_id}"
+        selected_ckpts = pending_ckpts
+
+    if not selected_ckpts:
+        print(f"[trainer_wrapper] No new checkpoints found to upload to '{repo_id}'.", flush=True)
+        return None
+
+    stage_dir = paths.root / stage_subdir_name
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
     stage_dir.mkdir(parents=True, exist_ok=True)
@@ -526,95 +589,269 @@ def push_checkpoints_to_hub(
     if paths.extended_vocab_path.is_file():
         shutil.copy2(paths.extended_vocab_path, stage_dir / "vocab.txt")
 
-    effective_keep = cfg.training.keep_last_n if keep_last_n is None else keep_last_n
-    selected_ckpts = select_checkpoints_for_upload(paths.ckpt_dir, keep_last_n=effective_keep)
     exported_names: list[str] = []
+    uploaded_model_last = False
 
-    for src in selected_ckpts:
-        dst = stage_dir / src.name
-        is_last = src.name in {"model_last.pt", "model_last.safetensors"}
-        if cfg.training.export_lightweight_safetensors and src.suffix.lower() in {".pt", ".pth"}:
-            prefix = _step_prefix_from_ckpt(src)
-            print(
-                f"[trainer_wrapper] Exporting lightweight {cfg.training.export_dtype} "
-                f"safetensors ({prefix}_ema / {prefix}_raw) from {src.name}",
-                flush=True,
-            )
-            exported = export_lightweight_safetensors(
-                src_ckpt=src,
-                dst_dir=stage_dir,
-                prefix=prefix,
-                dtype=cfg.training.export_dtype,
-            )
-            exported_names.extend(p.name for p in exported)
+    try:
+        for src in selected_ckpts:
+            dst = stage_dir / src.name
+            is_last = src.name in {"model_last.pt", "model_last.safetensors"}
             if is_last:
+                uploaded_model_last = True
+            if (
+                cfg.training.export_lightweight_safetensors
+                and src.suffix.lower() in {".pt", ".pth"}
+            ):
+                prefix = _step_prefix_from_ckpt(src)
                 print(
-                    f"[trainer_wrapper] Staging full resumable checkpoint: {src.name}",
+                    f"[trainer_wrapper] Exporting lightweight {cfg.training.export_dtype} "
+                    f"safetensors ({prefix}_ema / {prefix}_raw) from {src.name}",
                     flush=True,
                 )
+                exported = export_lightweight_safetensors(
+                    src_ckpt=src,
+                    dst_dir=stage_dir,
+                    prefix=prefix,
+                    dtype=cfg.training.export_dtype,
+                )
+                exported_names.extend(p.name for p in exported)
+                if is_last:
+                    print(
+                        f"[trainer_wrapper] Staging full resumable checkpoint: {src.name}",
+                        flush=True,
+                    )
+                    shutil.copy2(src, dst)
+            elif (
+                not is_last
+                and strip_intermediate_optimizer
+                and src.suffix.lower() in {".pt", ".pth"}
+            ):
+                print(
+                    f"[trainer_wrapper] Stripping optimizer state (lossless FP32): {src.name}",
+                    flush=True,
+                )
+                _strip_optimizer_state_fp32(src, dst)
+            else:
+                print(f"[trainer_wrapper] Staging full checkpoint: {src.name}", flush=True)
                 shutil.copy2(src, dst)
-        elif (
-            not is_last
-            and strip_intermediate_optimizer
-            and src.suffix.lower() in {".pt", ".pth"}
-        ):
+
+        metadata: dict[str, Any] = {
+            "experiment_name": cfg.experiment_name,
+            "language": cfg.text.language,
+            "base_model_name": cfg.model.base_model_name,
+            "use_ema_after_updates": cfg.training.use_ema_after_updates,
+            "full_resumable_model_last": True,
+            "intermediate_optimizer_stripped": strip_intermediate_optimizer,
+            "export_lightweight_safetensors": cfg.training.export_lightweight_safetensors,
+            "export_dtype": cfg.training.export_dtype,
+            "uploaded_checkpoints": [p.name for p in selected_ckpts],
+            "exported_safetensors": exported_names,
+            "early_checkpoint_note": (
+                "Evaluate early checkpoints (< use_ema_after_updates) with use_ema=False "
+                "or use the *_raw.safetensors variant."
+            ),
+            "config": cfg.model_dump(),
+        }
+        if vocab_extension_summary is not None:
+            metadata["vocab_extension"] = vocab_extension_summary
+            metadata["reinitialized_tokens"] = vocab_extension_summary.get(
+                "reinitialized_tokens", []
+            )
+        (stage_dir / "run_metadata.json").write_text(
+            json.dumps(metadata, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+        staged_files = sorted(p for p in stage_dir.iterdir() if p.is_file())
+        total_gb = sum(p.stat().st_size for p in staged_files) / (1024**3)
+        file_summary = ", ".join(
+            f"{p.name} ({p.stat().st_size / (1024**2):.1f} MB)" for p in staged_files
+        )
+        print(
+            f"[trainer_wrapper] Uploading {len(staged_files)} files ({total_gb:.2f} GB) "
+            f"to HF Hub '{repo_id}': {file_summary}",
+            flush=True,
+        )
+
+        hub_api = api if api is not None else HfApi()
+        hub_api.create_repo(repo_id=repo_id, repo_type="model", private=private, exist_ok=True)
+        hub_api.upload_folder(
+            repo_id=repo_id,
+            repo_type="model",
+            folder_path=str(stage_dir),
+            commit_message=commit_message,
+        )
+        print(f"[trainer_wrapper] Upload complete: https://huggingface.co/{repo_id}", flush=True)
+        if squash_history and uploaded_model_last:
+            _squash_repo_history_safe(hub_api, repo_id=repo_id)
+        return f"https://huggingface.co/{repo_id}"
+    finally:
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+class _CheckpointStabilityTracker:
+    """Detect newly written checkpoint files only after size & mtime stabilize."""
+
+    def __init__(
+        self,
+        ckpt_dir: Path,
+        stability_wait_sec: float = 6.0,
+        initial_synced: dict[str, tuple[int, int]] | None = None,
+    ) -> None:
+        self.ckpt_dir = ckpt_dir
+        self.stability_wait_sec = stability_wait_sec
+        self.synced_signatures: dict[str, tuple[int, int]] = dict(initial_synced or {})
+        self._observed: dict[str, tuple[int, int, float]] = {}
+
+    @classmethod
+    def snapshot_existing(cls, ckpt_dir: Path) -> dict[str, tuple[int, int]]:
+        """Capture initial signatures of restored checkpoints so they are not re-uploaded."""
+        sigs: dict[str, tuple[int, int]] = {}
+        if not ckpt_dir.is_dir():
+            return sigs
+        for path in ckpt_dir.iterdir():
+            if (
+                path.is_file()
+                and path.suffix.lower() in {".pt", ".pth", ".safetensors"}
+                and not path.name.startswith("pretrained_")
+            ):
+                sigs[path.name] = _file_signature(path)
+        return sigs
+
+    def poll_ready(self, now: float | None = None) -> list[tuple[Path, tuple[int, int]]]:
+        """Return `(path, signature)` entries whose size+mtime have stabilized."""
+        ts = time.monotonic() if now is None else now
+        if not self.ckpt_dir.is_dir():
+            return []
+
+        ready: list[tuple[Path, tuple[int, int]]] = []
+        for path in sorted(self.ckpt_dir.iterdir()):
+            if not path.is_file():
+                continue
+            if path.suffix.lower() not in {".pt", ".pth", ".safetensors"}:
+                continue
+            if path.name.startswith("pretrained_"):
+                continue
+            try:
+                sig = _file_signature(path)
+            except OSError:
+                continue
+            size_bytes, mtime_ns = sig
+            if size_bytes <= 0:
+                continue
+            if self.synced_signatures.get(path.name) == sig:
+                self._observed.pop(path.name, None)
+                continue
+
+            prev = self._observed.get(path.name)
+            if prev is None or prev[0] != size_bytes or prev[1] != mtime_ns:
+                self._observed[path.name] = (size_bytes, mtime_ns, ts)
+                continue
+
+            if ts - prev[2] >= self.stability_wait_sec:
+                ready.append((path, sig))
+        return ready
+
+    def mark_synced(self, name: str, sig: tuple[int, int]) -> None:
+        self.synced_signatures[name] = sig
+        self._observed.pop(name, None)
+
+
+class CheckpointSyncWatcher:
+    """Background daemon that uploads checkpoints to HF Hub live during training."""
+
+    def __init__(
+        self,
+        cfg: ExperimentConfig,
+        paths: TrainerPaths,
+        checkpoint_repo_id: str,
+        vocab_extension_summary: dict[str, Any] | None = None,
+        poll_interval_sec: float = 20.0,
+        stability_wait_sec: float = 6.0,
+        api: Any | None = None,
+    ) -> None:
+        self.cfg = cfg
+        self.paths = paths
+        self.checkpoint_repo_id = checkpoint_repo_id
+        self.vocab_extension_summary = vocab_extension_summary
+        self.poll_interval_sec = poll_interval_sec
+        self.api = api
+        self._tracker = _CheckpointStabilityTracker(
+            ckpt_dir=paths.ckpt_dir,
+            stability_wait_sec=stability_wait_sec,
+            initial_synced=_CheckpointStabilityTracker.snapshot_existing(paths.ckpt_dir),
+        )
+        self._stop_event = threading.Event()
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self.upload_count: int = 0
+
+    @property
+    def synced_signatures(self) -> dict[str, tuple[int, int]]:
+        with self._lock:
+            return dict(self._tracker.synced_signatures)
+
+    def sync_once(self, now: float | None = None) -> bool:
+        """Check for stable new checkpoints and upload them once. Returns True if uploaded."""
+        with self._lock:
+            ready = self._tracker.poll_ready(now=now)
+            if not ready:
+                return False
+            files = [p for p, _ in ready]
+            names = ", ".join(p.name for p in files)
             print(
-                f"[trainer_wrapper] Stripping optimizer state (lossless FP32): {src.name}",
+                f"[trainer_wrapper] Live HF sync triggered for: {names}",
                 flush=True,
             )
-            _strip_optimizer_state_fp32(src, dst)
-        else:
-            print(f"[trainer_wrapper] Staging full checkpoint: {src.name}", flush=True)
-            shutil.copy2(src, dst)
+            try:
+                push_checkpoints_to_hub(
+                    cfg=self.cfg,
+                    paths=self.paths,
+                    checkpoint_repo_id=self.checkpoint_repo_id,
+                    commit_message=f"Live checkpoint sync ({names})",
+                    vocab_extension_summary=self.vocab_extension_summary,
+                    only_files=files,
+                    squash_history=self.upload_count >= 1,
+                    stage_subdir_name="hf_live_sync_stage",
+                    api=self.api,
+                )
+            except Exception as exc:
+                print(
+                    f"[trainer_wrapper] Warning: live HF sync failed ({exc}); will retry.",
+                    flush=True,
+                )
+                return False
 
-    metadata: dict[str, Any] = {
-        "experiment_name": cfg.experiment_name,
-        "language": cfg.text.language,
-        "base_model_name": cfg.model.base_model_name,
-        "use_ema_after_updates": cfg.training.use_ema_after_updates,
-        "full_resumable_model_last": True,
-        "intermediate_optimizer_stripped": strip_intermediate_optimizer,
-        "export_lightweight_safetensors": cfg.training.export_lightweight_safetensors,
-        "export_dtype": cfg.training.export_dtype,
-        "uploaded_checkpoints": [p.name for p in selected_ckpts],
-        "exported_safetensors": exported_names,
-        "early_checkpoint_note": (
-            "Evaluate early checkpoints (< use_ema_after_updates) with use_ema=False "
-            "or use the *_raw.safetensors variant."
-        ),
-        "config": cfg.model_dump(),
-    }
-    if vocab_extension_summary is not None:
-        metadata["vocab_extension"] = vocab_extension_summary
-        metadata["reinitialized_tokens"] = vocab_extension_summary.get(
-            "reinitialized_tokens", []
+            for path, sig in ready:
+                self._tracker.mark_synced(path.name, sig)
+            self.upload_count += 1
+            return True
+
+    def _loop(self) -> None:
+        while not self._stop_event.wait(self.poll_interval_sec):
+            self.sync_once()
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(
+            target=self._loop,
+            name="wstts-hf-live-sync",
+            daemon=True,
         )
-    (stage_dir / "run_metadata.json").write_text(
-        json.dumps(metadata, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+        self._thread.start()
+        print(
+            f"[trainer_wrapper] Live HF checkpoint sync active (poll={self.poll_interval_sec:.0f}s"
+            f", repo='{self.checkpoint_repo_id}').",
+            flush=True,
+        )
 
-    staged_files = sorted(p for p in stage_dir.iterdir() if p.is_file())
-    total_gb = sum(p.stat().st_size for p in staged_files) / (1024**3)
-    file_summary = ", ".join(
-        f"{p.name} ({p.stat().st_size / (1024**2):.1f} MB)" for p in staged_files
-    )
-    print(
-        f"[trainer_wrapper] Uploading {len(staged_files)} files ({total_gb:.2f} GB) "
-        f"to HF Hub '{repo_id}': {file_summary}",
-        flush=True,
-    )
-
-    api = HfApi()
-    api.create_repo(repo_id=repo_id, repo_type="model", private=private, exist_ok=True)
-    api.upload_folder(
-        repo_id=repo_id,
-        repo_type="model",
-        folder_path=str(stage_dir),
-        commit_message=commit_message,
-    )
-    print(f"[trainer_wrapper] Upload complete: https://huggingface.co/{repo_id}", flush=True)
-    return f"https://huggingface.co/{repo_id}"
+    def stop(self, timeout: float = 600.0) -> None:
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=timeout)
+            self._thread = None
 
 
 def _link_dir(target: Path, link_path: Path) -> None:
@@ -679,6 +916,13 @@ def run_training(
     # 2. Restore prior checkpoints from HF Hub if resuming
     if resume and ckpt_repo:
         summary["resumed"] = restore_checkpoints_from_hub(ckpt_repo, paths.ckpt_dir)
+        if summary["resumed"]:
+            restored = sorted(p.name for p in paths.ckpt_dir.iterdir() if p.is_file())
+            print(
+                f"[trainer_wrapper] Restored checkpoint(s) in {paths.ckpt_dir}: {restored}. "
+                "F5-TTS will resume from saved update.",
+                flush=True,
+            )
 
     # 3. Compile CSV+WAVs into F5-TTS Arrow format
     prepare_script = resolve_f5_script("train/datasets/prepare_csv_wavs.py")
@@ -738,15 +982,31 @@ def run_training(
     )
     summary["finetune_command"] = finetune_cmd
 
+    watcher: CheckpointSyncWatcher | None = None
+    if ckpt_repo and cfg.training.live_hf_sync:
+        watcher = CheckpointSyncWatcher(
+            cfg=cfg,
+            paths=paths,
+            checkpoint_repo_id=ckpt_repo,
+            vocab_extension_summary=summary.get("vocab_extension"),
+        )
+        watcher.start()
+
     try:
         _run_streaming(finetune_cmd, env=env)
     finally:
+        synced_sigs: dict[str, tuple[int, int]] | None = None
+        if watcher is not None:
+            watcher.stop()
+            synced_sigs = watcher.synced_signatures
         if ckpt_repo:
             summary["hf_checkpoint_url"] = push_checkpoints_to_hub(
                 cfg=cfg,
                 paths=paths,
                 checkpoint_repo_id=ckpt_repo,
                 vocab_extension_summary=summary.get("vocab_extension"),
+                already_synced_signatures=synced_sigs,
+                squash_history=True,
             )
 
     return summary
