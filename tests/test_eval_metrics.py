@@ -11,10 +11,12 @@ import soundfile as sf
 
 from wstts.config import load_config
 from wstts.eval.acoustic_metrics import (
+    AcousticMetricsEvaluator,
     UtteranceAcousticResult,
     aggregate_acoustic_metrics,
     compute_rtf,
     cosine_similarity,
+    run_acoustic_eval,
 )
 from wstts.eval.build_ab_report import build_ab_report_from_files
 from wstts.eval.roundtrip_asr import (
@@ -207,3 +209,55 @@ def test_build_ab_report_html_embedded_and_relative(tmp_path: Path) -> None:
     rel_text = out_rel.read_text(encoding="utf-8")
     assert "prepared/wavs/korla_u01.wav" in rel_text
     assert "synth/korla_u01.wav" in rel_text
+
+
+def test_run_acoustic_eval_handles_zero_timing_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = load_config(CONFIG_DIR / "hsb_pilot.yaml")
+    prep_dir = tmp_path / "prepared"
+    synth_dir = tmp_path / "synth"
+    (prep_dir / "wavs").mkdir(parents=True)
+    synth_dir.mkdir(parents=True)
+
+    wave = np.zeros(24000, dtype=np.float32)
+    sf.write(prep_dir / "wavs" / "korla_u01.wav", wave, 24000, subtype="PCM_16")
+    sf.write(synth_dir / "korla_u01.wav", wave, 24000, subtype="PCM_16")
+
+    manifest_path = tmp_path / "splits_manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "splits": {
+                    "test": [
+                        {
+                            "utt_id": "u01",
+                            "speaker": "korla",
+                            "audio_rel_path": "wavs/korla_u01.wav",
+                            "text": "Witajće k nam.",
+                        }
+                    ]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    timings_path = tmp_path / "timings.json"
+    timings_path.write_text(json.dumps({"korla_u01": 0.0, "u01": 5.0}), encoding="utf-8")
+
+    monkeypatch.setattr(AcousticMetricsEvaluator, "score_utmos", lambda self, p: 4.0)
+    monkeypatch.setattr(
+        AcousticMetricsEvaluator, "score_speaker_similarity", lambda self, a, b: 0.9
+    )
+
+    summary = run_acoustic_eval(
+        cfg=cfg,
+        manifest_path=manifest_path,
+        prepared_dir=prep_dir,
+        synth_dir=synth_dir,
+        timings_json=timings_path,
+        split_name="test",
+    )
+    assert summary["utterances"][0]["rtf"] == 0.0
+    assert summary["rtf"]["count"] == 1
+    assert summary["rtf"]["mean"] == 0.0

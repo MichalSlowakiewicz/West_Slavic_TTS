@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import sys
 import time
 from dataclasses import dataclass
@@ -76,6 +77,27 @@ class MTBackend(Protocol):
     def translate(self, polish_text: str) -> str: ...
 
 
+def _cuda_synchronize() -> None:
+    """Synchronize active CUDA device when PyTorch CUDA is available."""
+    try:
+        import torch
+    except ImportError:
+        return
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+
+
+def _release_cuda_cache() -> None:
+    """Free VRAM held by an inactive model variant."""
+    gc.collect()
+    try:
+        import torch
+    except ImportError:
+        return
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
 class F5TTSBackend:
     """Lazy F5-TTS inference backend supporting custom extended vocab and use_ema toggle."""
 
@@ -90,20 +112,51 @@ class F5TTSBackend:
         self.ckpt_file = str(ckpt_file)
         self.vocab_file = str(vocab_file)
         self.device = device
-        self._instances: dict[bool, Any] = {}
+        self._active_use_ema: bool | None = None
+        self._active_model: Any = None
+
+    def _effective_use_ema(self, requested_use_ema: bool) -> bool:
+        if Path(self.ckpt_file).suffix.lower() == ".safetensors":
+            return True
+        return requested_use_ema
 
     def _get_model(self, use_ema: bool) -> Any:
-        if use_ema not in self._instances:
-            from f5_tts.api import F5TTS
+        effective = self._effective_use_ema(use_ema)
+        if self._active_model is not None and self._active_use_ema == effective:
+            return self._active_model
 
-            self._instances[use_ema] = F5TTS(
-                model=self.model_name,
-                ckpt_file=self.ckpt_file,
-                vocab_file=self.vocab_file,
-                device=self.device,
-                use_ema=use_ema,
-            )
-        return self._instances[use_ema]
+        if self._active_model is not None:
+            self._active_model = None
+            self._active_use_ema = None
+            _release_cuda_cache()
+
+        from f5_tts.api import F5TTS
+
+        self._active_model = F5TTS(
+            model=self.model_name,
+            ckpt_file=self.ckpt_file,
+            vocab_file=self.vocab_file,
+            device=self.device,
+            use_ema=effective,
+        )
+        self._active_use_ema = effective
+        return self._active_model
+
+    def ensure_loaded(self, use_ema: bool = True) -> None:
+        """Load requested weights before timing starts."""
+        self._get_model(use_ema=use_ema)
+
+    def warmup(self, ref_audio_path: str | Path, ref_text: str, use_ema: bool = True) -> None:
+        """Run one short warmup pass so first-utterance RTF excludes CUDA cold start."""
+        model = self._get_model(use_ema=use_ema)
+        model.infer(
+            ref_file=str(ref_audio_path),
+            ref_text=ref_text,
+            gen_text="Witajće.",
+            nfe_step=8,
+            speed=1.0,
+        )
+        _cuda_synchronize()
 
     def synthesize(
         self,
@@ -183,6 +236,10 @@ class TTSService:
             raise ValueError("Input text is empty after normalization.")
         norm_ref = self.normalizer.normalize(ref_text) if ref_text else ""
 
+        if hasattr(self.backend, "ensure_loaded"):
+            self.backend.ensure_loaded(use_ema=use_ema)
+
+        _cuda_synchronize()
         t0 = time.perf_counter()
         audio, sr = self.backend.synthesize(
             text=norm_text,
@@ -191,6 +248,7 @@ class TTSService:
             speed=speed,
             use_ema=use_ema,
         )
+        _cuda_synchronize()
         elapsed = max(time.perf_counter() - t0, 1e-6)
         duration = float(audio.size / sr) if sr > 0 else 0.0
         rtf = compute_rtf(elapsed, duration) if duration > 0.0 else 0.0

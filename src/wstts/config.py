@@ -64,6 +64,7 @@ class TextConfig(BaseModel):
     unicode_form: Literal["NFC", "NFD", "NFKC", "NFKD"] = "NFC"
     lowercase: bool = False
     target_diacritics: list[str] = Field(default_factory=list)
+    force_reinit_tokens: list[str] = Field(default_factory=list)
     diacritic_init_map: dict[str, str] = Field(default_factory=dict)
 
 
@@ -93,7 +94,10 @@ class TrainingConfig(BaseModel):
     epochs: int = Field(default=50, ge=1)
     max_steps: int | None = Field(default=None, gt=0)
     save_per_updates: int = Field(default=500, ge=1)
-    eval_per_updates: int = Field(default=500, ge=1)
+    keep_last_n: int = Field(default=3, ge=1)
+    export_lightweight_safetensors: bool = True
+    export_dtype: Literal["bf16", "fp16", "fp32"] = "bf16"
+    # Inference/metadata hint saved in run_metadata.json
     use_ema_after_updates: int = Field(default=2000, ge=0)
     workdir: str = "/content/work"
     wandb_project: str = "west-slavic-tts"

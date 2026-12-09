@@ -361,6 +361,108 @@ def _strip_optimizer_state_fp32(src_ckpt: Path, dst_ckpt: Path) -> Path:
     return dst_ckpt
 
 
+def _step_prefix_from_ckpt(ckpt_path: Path) -> str:
+    """Map `model_2000.pt` -> `step_002000` and `model_last.pt` -> `model_last`."""
+    if ckpt_path.stem in {"model_last", "model_infer"}:
+        return ckpt_path.stem
+    digits = "".join(ch for ch in ckpt_path.stem if ch.isdigit())
+    if digits:
+        return f"step_{int(digits):06d}"
+    return ckpt_path.stem
+
+
+def _normalize_safetensors_state(
+    state_dict: dict[str, Any],
+    target_dtype: Any,
+    strip_prefixes: tuple[str, ...] = ("module.", "model."),
+) -> dict[str, Any]:
+    """Convert weights to `target_dtype` and normalize keys under `ema_model.` for F5TTS."""
+    import torch
+
+    out: dict[str, Any] = {}
+    skip_keys = {"initted", "step"}
+    for raw_key, val in state_dict.items():
+        if not isinstance(val, torch.Tensor):
+            continue
+        key = raw_key
+        if key in skip_keys or key.endswith(".initted") or key.endswith(".step"):
+            continue
+        for pref in strip_prefixes:
+            if key.startswith(pref):
+                key = key[len(pref) :]
+        if key.startswith("ema_model."):
+            norm_key = key
+        elif key.startswith(("transformer.", "mel_spec.")):
+            norm_key = f"ema_model.{key}"
+        else:
+            norm_key = f"ema_model.transformer.{key}"
+        tensor = val.detach().cpu()
+        if tensor.is_floating_point():
+            tensor = tensor.to(dtype=target_dtype)
+        out[norm_key] = tensor.contiguous()
+    return out
+
+
+def export_lightweight_safetensors(
+    src_ckpt: Path,
+    dst_dir: Path,
+    prefix: str,
+    dtype: str = "bf16",
+) -> list[Path]:
+    """Export lightweight weights-only `_ema.safetensors` and `_raw.safetensors` from `.pt`.
+
+    Both files use the `ema_model.` prefix convention expected by upstream F5TTS's
+    `.safetensors` loader so `_raw.safetensors` also loads cleanly via `use_ema=True`.
+    """
+    import torch
+    from safetensors.torch import save_file
+
+    dtype_map = {
+        "bf16": torch.bfloat16,
+        "fp16": torch.float16,
+        "fp32": torch.float32,
+    }
+    target_dtype = dtype_map[dtype]
+    dst_dir.mkdir(parents=True, exist_ok=True)
+
+    if src_ckpt.suffix.lower() == ".safetensors":
+        out = dst_dir / f"{prefix}.safetensors"
+        shutil.copy2(src_ckpt, out)
+        return [out]
+
+    payload = torch.load(str(src_ckpt), map_location="cpu", weights_only=False)
+    if not isinstance(payload, dict):
+        return []
+
+    exported: list[Path] = []
+    variant_specs = (
+        ("ema_model_state_dict", f"{prefix}_ema.safetensors", ("module.",)),
+        ("model_state_dict", f"{prefix}_raw.safetensors", ("module.", "model.")),
+    )
+    for dict_key, out_name, strip_prefs in variant_specs:
+        raw_state = payload.get(dict_key)
+        if not isinstance(raw_state, dict) or not raw_state:
+            continue
+        tensors = _normalize_safetensors_state(
+            raw_state, target_dtype=target_dtype, strip_prefixes=strip_prefs
+        )
+        if not tensors:
+            continue
+        out_path = dst_dir / out_name
+        save_file(tensors, str(out_path))
+        exported.append(out_path)
+
+    if not exported:
+        # Fallback: single flat state_dict checkpoint
+        tensors = _normalize_safetensors_state(payload, target_dtype=target_dtype)
+        if tensors:
+            out_path = dst_dir / f"{prefix}.safetensors"
+            save_file(tensors, str(out_path))
+            exported.append(out_path)
+
+    return exported
+
+
 def select_checkpoints_for_upload(
     ckpt_dir: Path,
     keep_last_n: int = 3,
@@ -398,15 +500,18 @@ def push_checkpoints_to_hub(
     paths: TrainerPaths,
     checkpoint_repo_id: str | None = None,
     private: bool = True,
-    commit_message: str = "Sync F5-TTS checkpoints (full model_last + lossless intermediates)",
+    commit_message: str = "Sync F5-TTS checkpoints (full model_last + lightweight safetensors)",
     strip_intermediate_optimizer: bool = True,
-    keep_last_n: int = 3,
+    keep_last_n: int | None = None,
+    vocab_extension_summary: dict[str, Any] | None = None,
 ) -> str | None:
     """Stage checkpoints + vocab.txt + run_metadata.json and push to HF Hub.
 
     - `model_last.pt` is uploaded 100% untouched (full FP32 + AdamW optimizer for lossless resume).
-    - Intermediate checkpoints (`model_1000.pt`, etc.) drop only dead optimizer buffers while
-      keeping exact native FP32 `model_state_dict` and `ema_model_state_dict` (~2.7 GB each).
+    - When `cfg.training.export_lightweight_safetensors` is enabled (default), each checkpoint
+      also exports lightweight weights-only `_ema.safetensors` and `_raw.safetensors` files
+      (intermediate `.pt` files are skipped to save storage, keeping 6-8+ checkpoints cleanly).
+    - Otherwise falls back to FP32 optimizer-stripped intermediate `.pt` files.
     - Redundant `pretrained_*` base copies are never re-uploaded.
     """
     repo_id = checkpoint_repo_id or cfg.model.checkpoint_hf_repo
@@ -421,11 +526,38 @@ def push_checkpoints_to_hub(
     if paths.extended_vocab_path.is_file():
         shutil.copy2(paths.extended_vocab_path, stage_dir / "vocab.txt")
 
-    selected_ckpts = select_checkpoints_for_upload(paths.ckpt_dir, keep_last_n=keep_last_n)
+    effective_keep = cfg.training.keep_last_n if keep_last_n is None else keep_last_n
+    selected_ckpts = select_checkpoints_for_upload(paths.ckpt_dir, keep_last_n=effective_keep)
+    exported_names: list[str] = []
+
     for src in selected_ckpts:
         dst = stage_dir / src.name
         is_last = src.name in {"model_last.pt", "model_last.safetensors"}
-        if not is_last and strip_intermediate_optimizer and src.suffix.lower() in {".pt", ".pth"}:
+        if cfg.training.export_lightweight_safetensors and src.suffix.lower() in {".pt", ".pth"}:
+            prefix = _step_prefix_from_ckpt(src)
+            print(
+                f"[trainer_wrapper] Exporting lightweight {cfg.training.export_dtype} "
+                f"safetensors ({prefix}_ema / {prefix}_raw) from {src.name}",
+                flush=True,
+            )
+            exported = export_lightweight_safetensors(
+                src_ckpt=src,
+                dst_dir=stage_dir,
+                prefix=prefix,
+                dtype=cfg.training.export_dtype,
+            )
+            exported_names.extend(p.name for p in exported)
+            if is_last:
+                print(
+                    f"[trainer_wrapper] Staging full resumable checkpoint: {src.name}",
+                    flush=True,
+                )
+                shutil.copy2(src, dst)
+        elif (
+            not is_last
+            and strip_intermediate_optimizer
+            and src.suffix.lower() in {".pt", ".pth"}
+        ):
             print(
                 f"[trainer_wrapper] Stripping optimizer state (lossless FP32): {src.name}",
                 flush=True,
@@ -435,19 +567,28 @@ def push_checkpoints_to_hub(
             print(f"[trainer_wrapper] Staging full checkpoint: {src.name}", flush=True)
             shutil.copy2(src, dst)
 
-    metadata = {
+    metadata: dict[str, Any] = {
         "experiment_name": cfg.experiment_name,
         "language": cfg.text.language,
         "base_model_name": cfg.model.base_model_name,
         "use_ema_after_updates": cfg.training.use_ema_after_updates,
         "full_resumable_model_last": True,
         "intermediate_optimizer_stripped": strip_intermediate_optimizer,
+        "export_lightweight_safetensors": cfg.training.export_lightweight_safetensors,
+        "export_dtype": cfg.training.export_dtype,
         "uploaded_checkpoints": [p.name for p in selected_ckpts],
+        "exported_safetensors": exported_names,
         "early_checkpoint_note": (
-            "Evaluate early checkpoints (< use_ema_after_updates) with use_ema=False."
+            "Evaluate early checkpoints (< use_ema_after_updates) with use_ema=False "
+            "or use the *_raw.safetensors variant."
         ),
         "config": cfg.model_dump(),
     }
+    if vocab_extension_summary is not None:
+        metadata["vocab_extension"] = vocab_extension_summary
+        metadata["reinitialized_tokens"] = vocab_extension_summary.get(
+            "reinitialized_tokens", []
+        )
     (stage_dir / "run_metadata.json").write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -605,6 +746,7 @@ def run_training(
                 cfg=cfg,
                 paths=paths,
                 checkpoint_repo_id=ckpt_repo,
+                vocab_extension_summary=summary.get("vocab_extension"),
             )
 
     return summary

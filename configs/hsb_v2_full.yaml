@@ -1,0 +1,119 @@
+experiment_name: hsb_v2_full_f5_l4
+
+dataset:
+  hf_repo_id: Korla/nahrawanja-tts
+  speakers:
+    - korla
+    - cyril
+  target_hf_repo_id: MichalSlowakiewicz/hsb-f5-prepared-v2
+  val_size: 50
+  test_size: 80
+  seed: 42
+  min_duration_sec: 1.5
+  max_duration_sec: 15.0
+  min_chars_per_sec: 7.0
+  max_chars_per_sec: 22.0
+  max_silence_ratio: 0.45
+  max_clip_ratio: 0.001
+
+audio:
+  sample_rate: 24000
+  channels: 1
+  subtype: PCM_16
+  target_lufs: -23.0
+  peak_limit_dbfs: -1.0
+  trim_silence: true
+  silence_threshold_db: -45.0
+  silence_pad_ms: 80
+
+text:
+  language: hsb
+  normalizer: hsb
+  unicode_form: NFC
+  lowercase: false
+  target_diacritics:
+    - č
+    - ć
+    - ě
+    - ł
+    - ń
+    - ó
+    - ř
+    - š
+    - ź
+    - ž
+  force_reinit_tokens:
+    - č
+    - ć
+    - ě
+    - ł
+    - ń
+    - ó
+    - ř
+    - š
+    - ź
+    - ž
+    - Č
+    - Ć
+    - Ě
+    - Ł
+    - Ń
+    - Ó
+    - Ř
+    - Š
+    - Ź
+    - Ž
+  diacritic_init_map:
+    č: c
+    ć: c
+    ě: e
+    ł: l
+    ń: n
+    ó: o
+    ř: r
+    š: s
+    ź: z
+    ž: z
+    Č: C
+    Ć: C
+    Ě: E
+    Ł: L
+    Ń: N
+    Ó: O
+    Ř: R
+    Š: S
+    Ź: Z
+    Ž: Z
+
+model:
+  base_model_name: F5TTS_v1_Base
+  hf_base_repo: SWivid/F5-TTS
+  vocoder: vocos
+  extend_vocab: true
+  checkpoint_hf_repo: MichalSlowakiewicz/hsb-f5-v2
+
+training:
+  gpu_target: L4
+  precision: bf16
+  batch_size_type: frame
+  batch_size_per_gpu: 6400
+  grad_accumulation_steps: 2
+  learning_rate: 4.0e-5
+  num_warmup_updates: 500
+  epochs: 125
+  max_steps: null
+  save_per_updates: 2000
+  keep_last_n: 8
+  export_lightweight_safetensors: true
+  export_dtype: bf16
+  use_ema_after_updates: 6000
+  workdir: /content/work
+  wandb_project: west-slavic-tts
+  wandb_enabled: true
+  max_samples: null
+
+eval:
+  asr_model_id: zalozbadev/whisper-large-v3-turbo-hsb-aug-v2
+  asr_fallback_model_id: Korla/whisper-large-v3-turbo-hsb-v1
+  speaker_encoder_model: microsoft/wavlm-base-plus-sv
+  ab_report_samples: 20

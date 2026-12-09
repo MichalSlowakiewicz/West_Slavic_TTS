@@ -232,7 +232,9 @@ def run_acoustic_eval(
         utmos_score = evaluator.score_utmos(synth_wav)
         spk_sim = evaluator.score_speaker_similarity(ref_wav, synth_wav)
 
-        infer_sec = timings.get(f"{speaker}_{utt_id}") or timings.get(utt_id)
+        infer_sec = timings.get(f"{speaker}_{utt_id}")
+        if infer_sec is None:
+            infer_sec = timings.get(utt_id)
         rtf = (
             round(compute_rtf(infer_sec, duration_sec), 4)
             if infer_sec is not None and duration_sec > 0.0

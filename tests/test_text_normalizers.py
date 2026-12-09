@@ -44,6 +44,22 @@ def test_hsb_detects_unexpected_characters() -> None:
     assert {"1", "2", "ä", "ü"}.issubset(unexpected)
 
 
+def test_hsb_cleans_double_dots_slashes_brackets_and_foreign_chars() -> None:
+    norm = get_normalizer("hsb")
+    raw = "Wo tym wě.. [komentar] a/b Müller, Größe, Kŕič, ślónski!"
+    cleaned = norm.normalize(raw)
+    assert ".." not in cleaned
+    assert "..." not in cleaned
+    assert "/" not in cleaned
+    assert "[" not in cleaned and "]" not in cleaned
+    assert "Muller" in cleaned
+    assert "Grosse" in cleaned
+    assert "Krič" in cleaned
+    assert norm.find_unexpected_chars(cleaned) == set()
+    # Genuine triple ellipsis must still be preserved
+    assert norm.normalize("Čakajće…") == "Čakajće..."
+
+
 def test_szl_slabikorz_normalization_and_hooks() -> None:
     norm = get_normalizer("szl")
     raw_szl = "„Ślōnsko godka” — ã, ŏ, ō, ô, õ , ć, ł, ń, ś, ź, ż !"

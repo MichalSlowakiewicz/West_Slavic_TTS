@@ -118,28 +118,26 @@ def render_pages_html(
         banner_html = """
         <div class="notice">
           <div class="notice-title">
-            ⚠️ PRELIMINARY / PENDING RESULTS (v1 Pilot — Work in Progress)
+            PRELIMINARY / PENDING RESULTS (v1 Pilot — Work in Progress)
           </div>
           <p>
-            The metrics and audio clips below come from the <strong>first preliminary Upper Sorbian
-            fine-tuning pilot (v1, 3,750 steps, <code>lr=1e-5</code>, ~1.25 h of speech)</strong>
-            and are actively being improved. While v1 already shows a major jump over zero-shot
-            <code>F5TTS_v1_Base</code> (CER 58.0% → 7.2%, DER 92.8% → 17.3%), diagnostics uncovered
-            three specific limitations scheduled for v2:
+            The metrics and audio samples below come from the initial Upper Sorbian fine-tuning
+            pilot (v1, 3,750 steps, <code>lr=1e-5</code>, ~1.25 h of speech) and are currently
+            being refined for v2. Automated diagnostics identified three concrete limitations
+            being addressed next:
           </p>
           <ul>
             <li><strong>EMA weight lag (<code>beta=0.9999</code>):</strong> after 3,750 steps,
-              ~69% of <code>ema_model</code> still reflects the English/Chinese base weights; v1
-              results therefore use raw weights (<code>--no-ema</code>).</li>
-            <li><strong>Mandarin Pinyin tone collision (<code>ě, ó, ń</code>):</strong> these three
-              characters already existed in <code>F5TTS_v1_Base</code> as Chinese Pinyin tones, so
-              their embeddings resisted shifting at <code>lr=1e-5</code> (28.6–66.7% error, whereas
-              purely Slavic <code>ź, ž, č, ć, ř</code> dropped to 2.6–13.0%). In v2 we will
-              force-reinitialize all target diacritics from Latin phonetic bases
-              (<code>e, o, n</code>) — the same safeguard protects <code>ō</code> in Stage 2
-              (Silesian).</li>
-            <li><strong>Speaker imbalance:</strong> <code>cyril</code> has only 119 training clips
-              vs. 714 for <code>korla</code> (explaining Cyril's slightly higher CER/DER).</li>
+              ~69% of <code>ema_model</code> still reflects the base checkpoint; v1 results
+              therefore use raw weights (<code>--no-ema</code>).</li>
+            <li><strong>Pinyin tone collision (<code>ě, ó, ń</code>):</strong> these three
+              characters already existed in <code>F5TTS_v1_Base</code> as Mandarin Pinyin tones
+              and adapted slowly at <code>lr=1e-5</code> (28.6–66.7% error, vs. 2.6–15.8% for
+              the other diacritics). v2 force-reinitializes all target diacritics from Latin
+              base embeddings (<code>e, o, n, ...</code>).</li>
+            <li><strong>Speaker imbalance:</strong> <code>cyril</code> has 119 training clips
+              vs. 714 for <code>korla</code>, contributing to slightly higher CER/DER for
+              Cyril.</li>
           </ul>
         </div>
         """
@@ -373,7 +371,7 @@ def render_pages_html(
     </table>
 
     <footer>
-      West-Slavic TTS Pipeline (Stage 1: Upper Sorbian Pilot → Stage 2: Silesian Speech-to-Speech)
+      West-Slavic TTS Pipeline (Upper Sorbian F5-TTS)
       · Audio: 24 kHz mono PCM_16 · Vocoder: Vocos
     </footer>
   </div>

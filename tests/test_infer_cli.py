@@ -124,6 +124,23 @@ def test_resolve_checkpoint_and_vocab_local_and_hf_selection(tmp_path: Path) -> 
     assert ckpt_base == "F5TTS_v1_Base/model_1250000.safetensors"
     assert _pick_hf_vocab_file(base_files, ckpt_base) == "F5TTS_v1_Base/vocab.txt"
 
+    v2_files = [
+        "vocab.txt",
+        "step_002000_raw.safetensors",
+        "step_002000_ema.safetensors",
+        "model_last.pt",
+        "model_last_raw.safetensors",
+        "model_last_ema.safetensors",
+    ]
+    assert _pick_hf_checkpoint_file(v2_files) == "model_last_ema.safetensors"
+    v2_step_only = [
+        "vocab.txt",
+        "step_004000_raw.safetensors",
+        "step_004000_ema.safetensors",
+        "model_last.pt",
+    ]
+    assert _pick_hf_checkpoint_file(v2_step_only) == "step_004000_ema.safetensors"
+
 
 def test_synthesizer_and_cli_synth_with_mock_backend(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]

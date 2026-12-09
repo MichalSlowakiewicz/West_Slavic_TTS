@@ -54,3 +54,21 @@ def test_dataset_config_rejects_inverted_ranges() -> None:
 def test_load_missing_config_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         load_config(tmp_path / "does_not_exist.yaml")
+
+
+def test_load_hsb_v2_full_config() -> None:
+    cfg = load_config(CONFIG_DIR / "hsb_v2_full.yaml")
+    assert cfg.experiment_name == "hsb_v2_full_f5_l4"
+    assert cfg.dataset.target_hf_repo_id == "MichalSlowakiewicz/hsb-f5-prepared-v2"
+    assert cfg.dataset.min_duration_sec == 1.5
+    assert cfg.dataset.min_chars_per_sec == 7.0
+    assert cfg.dataset.max_chars_per_sec == 22.0
+    assert cfg.model.checkpoint_hf_repo == "MichalSlowakiewicz/hsb-f5-v2"
+    assert cfg.training.batch_size_per_gpu == 6400
+    assert cfg.training.grad_accumulation_steps == 2
+    assert cfg.training.learning_rate == pytest.approx(4e-5)
+    assert cfg.training.keep_last_n == 8
+    assert cfg.training.export_lightweight_safetensors is True
+    for ch in ("č", "ć", "ě", "ł", "ń", "ó", "ř", "š", "ź", "ž"):
+        assert ch in cfg.text.force_reinit_tokens
+        assert ch.upper() in cfg.text.force_reinit_tokens

@@ -5,9 +5,8 @@ build-backend = "hatchling.build"
 [project]
 name = "west-slavic-tts"
 version = "0.1.0"
-description = "Language-agnostic West-Slavic TTS & Speech-to-Speech training/evaluation pipeline (Upper Sorbian pilot -> Silesian flagship)."
+description = "Low-resource West-Slavic TTS training and evaluation pipeline (F5-TTS)."
 requires-python = ">=3.11"
-license = { text = "MIT" }
 dependencies = [
     "pydantic>=2.7",
     "pyyaml>=6.0",
@@ -37,6 +36,7 @@ train = [
     "transformers>=4.45",
     "faster-whisper>=1.0",
     "jiwer>=3.0",
+    "rapidfuzz>=3.9",
     "gradio>=5.0",
     "einops>=0.8",
     "safetensors>=0.4",

@@ -118,3 +118,22 @@ def test_preprocess_and_pcm16_roundtrip(tmp_path: Path) -> None:
     assert loaded_sr == 24000
     assert loaded.shape == processed.shape
     assert np.allclose(loaded, processed, atol=1e-4)
+
+
+def test_preprocess_normalizes_loudness_before_trim_silence() -> None:
+    # A very quiet speech-like clip (~-52 dBFS, below -45 dB trim threshold) with silence edges:
+    # if trim ran BEFORE normalize, speech would stay silent/untrimmed or get clipped;
+    # normalizing FIRST lifts speech to ~-23 LUFS so trim keeps speech and drops edges.
+    sr = 24000
+    t = np.linspace(0.0, 1.0, sr, endpoint=False, dtype=np.float32)
+    quiet_speech = (0.0025 * np.sin(2.0 * np.pi * 240.0 * t)).astype(np.float32)
+    silence = np.zeros(int(0.5 * sr), dtype=np.float32)
+    wave = np.concatenate([silence, quiet_speech, silence])
+
+    cfg = AudioConfig(trim_silence=True, silence_threshold_db=-45.0, silence_pad_ms=80)
+    processed = preprocess_audio(wave, orig_sr=sr, cfg=cfg)
+    # Edges (0.5s + 0.5s = 1.0s) should be trimmed down to ~0.16s padding -> ~1.16s total
+    assert processed.size < int(1.3 * sr)
+    _, lead_sec, trail_sec = detect_silence(processed, sr, threshold_db=-45.0)
+    assert lead_sec <= 0.12
+    assert trail_sec <= 0.12

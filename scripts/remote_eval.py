@@ -167,6 +167,21 @@ def synthesize_holdout_split(
     )
     service = TTSService(backend=backend, normalizer=normalizer)
 
+    # Pre-load weights and run 1 explicit warmup pass before timed RTF measurement
+    backend.ensure_loaded(use_ema=use_ema)
+    if ref_by_speaker:
+        warm_ref = next(iter(ref_by_speaker.values()))
+        warm_t0 = time.perf_counter()
+        backend.warmup(
+            ref_audio_path=prepared_dir / warm_ref["audio_rel_path"],
+            ref_text=normalizer.normalize(str(warm_ref["text"])),
+            use_ema=use_ema,
+        )
+        print(
+            f"[remote_eval] Warmup complete in {time.perf_counter() - warm_t0:.2f}s",
+            flush=True,
+        )
+
     synth_dir.mkdir(parents=True, exist_ok=True)
     timings: dict[str, float] = {}
     synthesized = 0
@@ -271,7 +286,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Run Whisper ASR + UTMOS directly on real human GT WAVs (oracle upper bound).",
     )
-    parser.add_argument("--split", default="test")
+    parser.add_argument(
+        "--split",
+        default="test",
+        choices=("val", "test"),
+        help="Dataset split to evaluate ('val' for checkpoint selection, 'test' for final report).",
+    )
     parser.add_argument("--run-tag", default=None, help="Subfolder tag for HF eval upload")
     parser.add_argument("--no-ema", action="store_true", help="Evaluate with use_ema=False")
     parser.add_argument("--speed", type=float, default=1.0)
@@ -287,11 +307,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     workdir = Path(args.workdir)
     if args.gt_ceiling:
-        default_tag = "gt_ceiling"
+        default_tag = f"gt_ceiling_{args.split}" if args.split != "test" else "gt_ceiling"
     elif args.baseline:
-        default_tag = "baseline_f5_v1_base"
+        default_tag = (
+            f"baseline_f5_v1_base_{args.split}"
+            if args.split != "test"
+            else "baseline_f5_v1_base"
+        )
     else:
-        default_tag = time.strftime("eval_%Y%m%d_%H%M%S")
+        default_tag = time.strftime(f"eval_{args.split}_%Y%m%d_%H%M%S")
     run_tag = args.run_tag or default_tag
     eval_dir = workdir / "eval" / run_tag
     ckpt_repo: str | None = args.checkpoint_hf_repo
@@ -443,17 +467,21 @@ def main(argv: list[str] | None = None) -> int:
             ckpt_path = downloaded_ckpt
         else:
             assert ckpt_repo is not None
+            ckpt_patterns = (
+                [
+                    args.ckpt_filename,
+                    f"*{Path(args.ckpt_filename).name}",
+                    "vocab.txt",
+                    "run_metadata.json",
+                ]
+                if args.ckpt_filename
+                else ["*.safetensors", "*.pt", "*.pth", "vocab.txt", "run_metadata.json"]
+            )
             snapshot_download(
                 repo_id=ckpt_repo,
                 repo_type="model",
                 local_dir=str(ckpt_dir),
-                allow_patterns=[
-                    "*.pt",
-                    "*.pth",
-                    "*.safetensors",
-                    "vocab.txt",
-                    "run_metadata.json",
-                ],
+                allow_patterns=ckpt_patterns,
             )
             ckpt_path = resolve_checkpoint_file(ckpt_dir, args.ckpt_filename)
             vocab_path = ckpt_dir / "vocab.txt"

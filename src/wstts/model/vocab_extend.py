@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -21,13 +21,15 @@ TEXT_EMBED_KEY_SUFFIX = "text_embed.text_embed.weight"
 
 @dataclass(frozen=True)
 class VocabExtensionPlan:
-    """Deterministic plan describing tokens appended to an existing F5-TTS vocab.txt."""
+    """Deterministic plan describing tokens appended or force-reinitialized in F5-TTS vocab.txt."""
 
     base_size: int
     new_size: int
     added_tokens: tuple[str, ...]
     extended_tokens: tuple[str, ...]
     init_sources: dict[str, tuple[str, int] | None]
+    reinitialized_tokens: tuple[str, ...] = ()
+    reinit_indices: dict[str, int] = field(default_factory=dict)
 
 
 def load_vocab(path: str | Path) -> list[str]:
@@ -74,38 +76,55 @@ def collect_target_tokens(
     return ordered
 
 
+def _resolve_init_source(
+    tok: str,
+    base_index: Mapping[str, int],
+    init_map: Mapping[str, str],
+) -> tuple[str, int] | None:
+    """Resolve phonetic base token and vocabulary index, avoiding self-mapping."""
+    mapped = init_map.get(tok) or init_map.get(tok.lower())
+    if mapped is None:
+        return None
+    if tok.isupper() and mapped.upper() in base_index and mapped.upper() != tok:
+        src_tok = mapped.upper()
+        return (src_tok, base_index[src_tok])
+    if mapped in base_index and mapped != tok:
+        return (mapped, base_index[mapped])
+    if mapped.lower() in base_index and mapped.lower() != tok:
+        src_tok = mapped.lower()
+        return (src_tok, base_index[src_tok])
+    return None
+
+
 def plan_vocab_extension(
     base_tokens: Sequence[str],
     candidate_tokens: Sequence[str],
     init_map: Mapping[str, str],
+    force_reinit_tokens: Sequence[str] = (),
 ) -> VocabExtensionPlan:
-    """Build an append-only vocab extension plan mapping new tokens to phonetic base indices."""
+    """Build an append-only vocab extension plan with optional force-reinit of existing tokens."""
     base_list = list(base_tokens)
     base_index: dict[str, int] = {tok: idx for idx, tok in enumerate(base_list)}
 
     added: list[str] = []
     seen_added: set[str] = set()
-    for tok in candidate_tokens:
-        if tok not in base_index and tok not in seen_added:
+    for tok in (*candidate_tokens, *force_reinit_tokens):
+        if tok and tok not in base_index and tok not in seen_added:
             seen_added.add(tok)
             added.append(tok)
 
+    reinitialized: list[str] = []
+    reinit_indices: dict[str, int] = {}
+    seen_reinit: set[str] = set()
+    for tok in force_reinit_tokens:
+        if tok and tok in base_index and tok not in seen_reinit:
+            seen_reinit.add(tok)
+            reinitialized.append(tok)
+            reinit_indices[tok] = base_index[tok]
+
     init_sources: dict[str, tuple[str, int] | None] = {}
-    for tok in added:
-        mapped = init_map.get(tok) or init_map.get(tok.lower())
-        if mapped is not None:
-            if tok.isupper() and mapped.upper() in base_index:
-                src_tok = mapped.upper()
-                init_sources[tok] = (src_tok, base_index[src_tok])
-            elif mapped in base_index:
-                init_sources[tok] = (mapped, base_index[mapped])
-            elif mapped.lower() in base_index:
-                src_tok = mapped.lower()
-                init_sources[tok] = (src_tok, base_index[src_tok])
-            else:
-                init_sources[tok] = None
-        else:
-            init_sources[tok] = None
+    for tok in (*added, *reinitialized):
+        init_sources[tok] = _resolve_init_source(tok, base_index=base_index, init_map=init_map)
 
     extended = tuple(base_list + added)
     return VocabExtensionPlan(
@@ -114,6 +133,8 @@ def plan_vocab_extension(
         added_tokens=tuple(added),
         extended_tokens=extended,
         init_sources=init_sources,
+        reinitialized_tokens=tuple(reinitialized),
+        reinit_indices=reinit_indices,
     )
 
 
@@ -126,8 +147,9 @@ def resize_text_embeddings_np(
     """Resize F5-TTS text_embed.weight [V (+1 filler), D] with phonetic base initialization.
 
     F5-TTS defines `nn.Embedding(text_num_embeds + 1, text_dim)` where row 0 is the
-    filler/padding token (`text = text + 1`). This function infers `offset = rows - base_size`
-    and verifies `offset in (0, 1)` before copying and initializing new rows.
+    filler/padding token (`text = text + 1`). This function infers `offset = rows - base_size`,
+    verifies `offset in (0, 1)`, appends new rows, and optionally overwrites existing base
+    rows listed in `plan.reinitialized_tokens` (e.g. Pinyin tone collisions like `ě, ó, ń`).
     """
     if old_weight.ndim != 2:
         raise ValueError(f"Expected 2D embedding matrix, got shape {old_weight.shape}")
@@ -140,7 +162,7 @@ def resize_text_embeddings_np(
             f"Expected {plan.base_size} or {plan.base_size + 1}."
         )
 
-    if not plan.added_tokens:
+    if not plan.added_tokens and not plan.reinitialized_tokens:
         return np.array(old_weight, copy=True)
 
     new_rows = plan.new_size + offset
@@ -152,11 +174,11 @@ def resize_text_embeddings_np(
     fallback_vec = np.mean(token_rows, axis=0) if token_rows.shape[0] > 0 else np.zeros(dim)
     rng = np.random.default_rng(seed)
 
-    for idx_in_added, tok in enumerate(plan.added_tokens):
-        target_row = plan.base_size + idx_in_added + offset
+    def _init_row(target_row: int, tok: str) -> None:
         src = plan.init_sources.get(tok)
         if src is not None:
             _, src_vocab_idx = src
+            # Always read from immutable `work_old` snapshot
             base_vec = work_old[src_vocab_idx + offset]
         else:
             base_vec = fallback_vec
@@ -166,6 +188,13 @@ def resize_text_embeddings_np(
             new_weight[target_row] = base_vec + noise
         else:
             new_weight[target_row] = base_vec
+
+    for idx_in_added, tok in enumerate(plan.added_tokens):
+        _init_row(plan.base_size + idx_in_added + offset, tok)
+
+    for tok in plan.reinitialized_tokens:
+        base_idx = plan.reinit_indices[tok]
+        _init_row(base_idx + offset, tok)
 
     return new_weight.astype(old_weight.dtype, copy=False)
 
@@ -290,8 +319,21 @@ def extend_vocab_and_checkpoint(
         base_tokens=base_tokens,
         candidate_tokens=candidates,
         init_map=cfg.text.diacritic_init_map,
+        force_reinit_tokens=cfg.text.force_reinit_tokens,
     )
     save_vocab(output_vocab_path, plan.extended_tokens)
+
+    if plan.reinitialized_tokens:
+        reinit_parts: list[str] = []
+        for tok in plan.reinitialized_tokens:
+            src = plan.init_sources.get(tok)
+            src_name = src[0] if src is not None else "<mean_fallback>"
+            reinit_parts.append(f"{tok}->{src_name}")
+        print(
+            f"[vocab_extend] Force-reinitialized {len(plan.reinitialized_tokens)} existing "
+            f"tokens: {', '.join(reinit_parts)}",
+            flush=True,
+        )
 
     updated_keys: list[str] = []
     if base_ckpt_path is not None and output_ckpt_path is not None:
@@ -307,6 +349,7 @@ def extend_vocab_and_checkpoint(
         "base_size": plan.base_size,
         "new_size": plan.new_size,
         "added_tokens": list(plan.added_tokens),
+        "reinitialized_tokens": list(plan.reinitialized_tokens),
         "init_sources": {
             tok: (src[0] if src is not None else "<mean_fallback>")
             for tok, src in plan.init_sources.items()

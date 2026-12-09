@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import time
 from dataclasses import dataclass
@@ -122,7 +123,7 @@ def _pick_hf_checkpoint_file(repo_files: list[str], preferred: str | None = None
     if "F5TTS_v1_Base/model_1250000.safetensors" in repo_files:
         return "F5TTS_v1_Base/model_1250000.safetensors"
 
-    # Prefer lightweight weights-only / safetensors or latest numbered model_*.pt, then model_last
+    # Prefer lightweight weights-only / safetensors over heavy model_last.pt
     ckpt_exts = (".safetensors", ".pt", ".pth")
     candidates = [
         f
@@ -134,15 +135,30 @@ def _pick_hf_checkpoint_file(repo_files: list[str], preferred: str | None = None
             f"No checkpoint (.safetensors/.pt) found in repo: {repo_files[:10]}"
         )
 
-    for name in ("model_infer.safetensors", "model_last.safetensors", "model_last.pt"):
+    for name in (
+        "model_infer.safetensors",
+        "model_last_ema.safetensors",
+        "model_last_raw.safetensors",
+        "model_last.safetensors",
+    ):
         for f in candidates:
             if Path(f).name == name:
                 return f
 
-    # Otherwise highest numeric step (e.g. model_3000.pt > model_2000.pt)
-    def _step_key(fname: str) -> tuple[int, str]:
-        digits = "".join(ch for ch in Path(fname).stem if ch.isdigit())
-        return (int(digits) if digits else 0, fname)
+    # Prefer highest numeric step .safetensors (preferring _ema over _raw on equal step)
+    def _step_key(fname: str) -> tuple[int, int, str]:
+        stem = Path(fname).stem
+        digits = "".join(ch for ch in stem if ch.isdigit())
+        ema_pref = 1 if stem.endswith("_ema") else 0
+        return (int(digits) if digits else 0, ema_pref, fname)
+
+    safetensors_candidates = [f for f in candidates if f.lower().endswith(".safetensors")]
+    if safetensors_candidates:
+        return max(safetensors_candidates, key=_step_key)
+
+    for f in candidates:
+        if Path(f).name == "model_last.pt":
+            return f
 
     return max(candidates, key=_step_key)
 
@@ -234,6 +250,27 @@ def resolve_checkpoint_and_vocab(
     )
 
 
+def _cuda_synchronize() -> None:
+    """Synchronize active CUDA device when PyTorch CUDA is available."""
+    try:
+        import torch
+    except ImportError:
+        return
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+
+
+def _release_cuda_cache() -> None:
+    """Free unused CUDA memory after unloading an inactive model variant."""
+    gc.collect()
+    try:
+        import torch
+    except ImportError:
+        return
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
 class LazyF5SynthesizerBackend:
     """Lazy wrapper around `f5_tts.api.F5TTS` exposing NFE, CFG, speed, and EMA controls."""
 
@@ -248,26 +285,59 @@ class LazyF5SynthesizerBackend:
         self.vocab_path = vocab_path
         self.model_name = model_name
         self.device = None if device in (None, "auto") else device
-        self._models: dict[bool, Any] = {}
+        self._active_use_ema: bool | None = None
+        self._active_model: Any = None
+
+    def _effective_use_ema(self, requested_use_ema: bool) -> bool:
+        # Upstream F5TTS always places `.safetensors` tensors into ema_model_state_dict.
+        if self.ckpt_path.suffix.lower() == ".safetensors":
+            return True
+        return requested_use_ema
 
     def _get_model(self, use_ema: bool) -> Any:
-        if use_ema not in self._models:
-            try:
-                from f5_tts.api import F5TTS
-            except ImportError as exc:
-                raise ImportError(
-                    "Inference requires GPU/ML dependencies (`f5-tts`, `torch`). "
-                    "Install with `uv sync --extra train` or run on Colab / HF Spaces."
-                ) from exc
+        effective = self._effective_use_ema(use_ema)
+        if self._active_model is not None and self._active_use_ema == effective:
+            return self._active_model
 
-            self._models[use_ema] = F5TTS(
-                model=self.model_name,
-                ckpt_file=str(self.ckpt_path),
-                vocab_file=str(self.vocab_path),
-                device=self.device,
-                use_ema=use_ema,
-            )
-        return self._models[use_ema]
+        if self._active_model is not None:
+            self._active_model = None
+            self._active_use_ema = None
+            _release_cuda_cache()
+
+        try:
+            from f5_tts.api import F5TTS
+        except ImportError as exc:
+            raise ImportError(
+                "Inference requires GPU/ML dependencies (`f5-tts`, `torch`). "
+                "Install with `uv sync --extra train` or run on Colab / HF Spaces."
+            ) from exc
+
+        self._active_model = F5TTS(
+            model=self.model_name,
+            ckpt_file=str(self.ckpt_path),
+            vocab_file=str(self.vocab_path),
+            device=self.device,
+            use_ema=effective,
+        )
+        self._active_use_ema = effective
+        return self._active_model
+
+    def ensure_loaded(self, use_ema: bool = True) -> None:
+        """Load the requested model variant onto the target device before timing starts."""
+        self._get_model(use_ema=use_ema)
+
+    def warmup(self, ref_audio: Path, ref_text: str, use_ema: bool = True) -> None:
+        """Run one short warmup synthesis pass to eliminate cold-start CUDA overhead."""
+        model = self._get_model(use_ema=use_ema)
+        model.infer(
+            ref_file=str(ref_audio),
+            ref_text=ref_text,
+            gen_text="Witajće.",
+            nfe_step=8,
+            cfg_strength=2.0,
+            speed=1.0,
+        )
+        _cuda_synchronize()
 
     def synthesize(
         self,
@@ -394,6 +464,10 @@ class WestSlavicSynthesizer:
         )
         norm_ref = self.normalizer.normalize(prompt_text) if prompt_text else ""
 
+        if hasattr(self.backend, "ensure_loaded"):
+            self.backend.ensure_loaded(use_ema=use_ema)
+
+        _cuda_synchronize()
         t0 = time.perf_counter()
         audio, sr = self.backend.synthesize(
             text=norm_text,
@@ -404,6 +478,7 @@ class WestSlavicSynthesizer:
             speed=speed,
             use_ema=use_ema,
         )
+        _cuda_synchronize()
         elapsed = max(time.perf_counter() - t0, 1e-6)
         duration = float(audio.size / sr) if sr > 0 else 0.0
         rtf = compute_rtf(elapsed, duration) if duration > 0.0 else 0.0

@@ -264,9 +264,15 @@ def preprocess_audio(
     orig_sr: int,
     cfg: AudioConfig,
 ) -> AudioArray:
-    """Apply mono downmix, resampling, optional silence trim, and loudness normalization."""
+    """Apply mono downmix, resampling, loudness normalization, and optional silence trim."""
     arr = to_mono(audio)
     arr = resample_audio(arr, orig_sr=orig_sr, target_sr=cfg.sample_rate)
+    arr = normalize_loudness(
+        arr,
+        sample_rate=cfg.sample_rate,
+        target_lufs=cfg.target_lufs,
+        peak_limit_dbfs=cfg.peak_limit_dbfs,
+    )
     if cfg.trim_silence:
         arr = trim_silence(
             arr,
@@ -274,10 +280,4 @@ def preprocess_audio(
             threshold_db=cfg.silence_threshold_db,
             pad_ms=cfg.silence_pad_ms,
         )
-    arr = normalize_loudness(
-        arr,
-        sample_rate=cfg.sample_rate,
-        target_lufs=cfg.target_lufs,
-        peak_limit_dbfs=cfg.peak_limit_dbfs,
-    )
     return arr
