@@ -6,29 +6,86 @@
   <title>West-Slavic F5-TTS — Audio Showcase (HSB)</title>
   <style>
     :root {
-      --bg: #0b1120;
-      --surface: #111827;
-      --card: #1e293b;
-      --border: #334155;
-      --text: #f8fafc;
+      --bg: #090e1a;
+      --surface: #0f172a;
+      --card: #162033;
+      --border: #243247;
+      --text: #f1f5f9;
       --muted: #94a3b8;
       --accent: #38bdf8;
       --good: #34d399;
-      --dia-bg: #1e3a5f;
+      --dia-bg: rgba(56, 189, 248, 0.14);
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      padding: 32px 20px 64px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
+      padding: 40px 20px 72px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background: radial-gradient(circle at top, #111c33 0%, var(--bg) 52%);
       color: var(--text);
-      line-height: 1.55;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
     }
     .container { max-width: 1180px; margin: 0 auto; }
-    h1 { margin: 0 0 8px; font-size: 1.9rem; letter-spacing: -0.02em; }
-    h2 { margin: 32px 0 12px; font-size: 1.25rem; color: var(--accent); }
-    .subtitle { color: var(--muted); margin: 0 0 20px; font-size: 0.96rem; }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 22px;
+      margin-bottom: 26px;
+    }
+    .eyebrow {
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--accent);
+      font-weight: 600;
+      margin-bottom: 8px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 2rem;
+      letter-spacing: -0.025em;
+      font-weight: 700;
+    }
+    h2 {
+      margin: 36px 0 14px;
+      font-size: 1.15rem;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }
+    .subtitle { color: var(--muted); margin: 0; font-size: 0.94rem; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin: 0 0 28px;
+    }
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+    .kpi-label {
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .kpi-value {
+      font-size: 1.7rem;
+      font-weight: 700;
+      color: var(--good);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.2;
+    }
+    .kpi-sub {
+      margin-top: 6px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
     .notice {
       background: #451a03;
       border: 1px solid #d97706;
@@ -38,8 +95,8 @@
       font-size: 0.92rem;
     }
     .notice-title {
-      font-size: 1.05rem;
-      font-weight: 800;
+      font-size: 1.02rem;
+      font-weight: 700;
       color: #fcd34d;
       margin-bottom: 8px;
       letter-spacing: 0.02em;
@@ -47,39 +104,46 @@
     .notice p { margin: 0 0 8px; }
     .notice ul { margin: 6px 0 0; padding-left: 20px; }
     .notice li { margin-bottom: 4px; }
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+    }
     table {
       width: 100%;
       border-collapse: collapse;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      overflow: hidden;
       font-size: 0.9rem;
     }
     th, td {
       padding: 12px 14px;
       border-bottom: 1px solid var(--border);
       text-align: left;
-      vertical-align: top;
+      vertical-align: middle;
     }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: rgba(255, 255, 255, 0.02); }
     th {
       background: var(--card);
       color: var(--muted);
-      font-size: 0.78rem;
+      font-size: 0.75rem;
       text-transform: uppercase;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.05em;
+      font-weight: 600;
     }
+    .num { font-variant-numeric: tabular-nums; }
     .hi { color: var(--good); font-weight: 700; }
     .muted { color: var(--muted); }
     .dia {
       background: var(--dia-bg);
       color: #7dd3fc;
-      padding: 0 3px;
-      border-radius: 3px;
+      padding: 1px 4px;
+      border-radius: 4px;
       font-weight: 600;
     }
-    .id-col { width: 115px; color: var(--muted); }
-    .text-col { min-width: 240px; }
+    .id-col { width: 112px; color: var(--muted); vertical-align: top; }
+    .text-col { min-width: 250px; vertical-align: top; }
     audio { width: 205px; height: 34px; }
     .pending-pill {
       display: inline-block;
@@ -89,90 +153,123 @@
       border-radius: 6px;
       padding: 5px 10px;
     }
-    code { color: #7dd3fc; }
+    .notes-card {
+      margin-top: 32px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px 24px;
+      font-size: 0.92rem;
+    }
+    .notes-card h3 {
+      margin: 0 0 10px;
+      font-size: 1rem;
+      color: var(--accent);
+    }
+    .notes-card ul { margin: 0; padding-left: 20px; color: #cbd5e1; }
+    .notes-card li { margin-bottom: 8px; }
+    .notes-card li:last-child { margin-bottom: 0; }
+    code {
+      color: #7dd3fc;
+      background: rgba(56, 189, 248, 0.08);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 0.86em;
+    }
     footer {
-      margin-top: 40px;
+      margin-top: 44px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
       color: var(--muted);
-      font-size: 0.85rem;
+      font-size: 0.84rem;
       text-align: center;
     }
   </style>
 </head>
 <body>
   <div class="container">
-    <h1>West-Slavic F5-TTS — Audio Showcase (HSB)</h1>
-    <p class="subtitle">Experiment: hsb_pilot_f5_l4 · Base: F5TTS_v1_Base · Extended vocab with phonetic embedding initialization</p>
+    <header>
+      <div class="eyebrow">Low-Resource Speech Synthesis · Upper Sorbian (hsb)</div>
+      <h1>West-Slavic F5-TTS — Audio Showcase (HSB)</h1>
+      <p class="subtitle">Experiment: hsb_v2_full_f5_l4 · Base: F5TTS_v1_Base · Phonetic diacritic reinitialization &amp; leak-free 24 kHz hold-out evaluation</p>
+    </header>
     
-        <div class="notice">
-          <div class="notice-title">
-            PRELIMINARY / PENDING RESULTS (v1 Pilot — Work in Progress)
+    
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Corpus WER ↓</div>
+            <div class="kpi-value">7.9%</div>
+            <div class="kpi-sub">v1: 24.4% · Base: 110.1%</div>
           </div>
-          <p>
-            The metrics and audio samples below come from the initial Upper Sorbian fine-tuning
-            pilot (v1, 3,750 steps, <code>lr=1e-5</code>, ~1.25 h of speech) and are currently
-            being refined for v2. Automated diagnostics identified three concrete limitations
-            being addressed next:
-          </p>
-          <ul>
-            <li><strong>EMA weight lag (<code>beta=0.9999</code>):</strong> after 3,750 steps,
-              ~69% of <code>ema_model</code> still reflects the base checkpoint; v1 results
-              therefore use raw weights (<code>--no-ema</code>).</li>
-            <li><strong>Pinyin tone collision (<code>ě, ó, ń</code>):</strong> these three
-              characters already existed in <code>F5TTS_v1_Base</code> as Mandarin Pinyin tones
-              and adapted slowly at <code>lr=1e-5</code> (28.6–66.7% error, vs. 2.6–15.8% for
-              the other diacritics). v2 force-reinitializes all target diacritics from Latin
-              base embeddings (<code>e, o, n, ...</code>).</li>
-            <li><strong>Speaker imbalance:</strong> <code>cyril</code> has 119 training clips
-              vs. 714 for <code>korla</code>, contributing to slightly higher CER/DER for
-              Cyril.</li>
-          </ul>
+          <div class="kpi-card">
+            <div class="kpi-label">Corpus CER ↓</div>
+            <div class="kpi-value">2.1%</div>
+            <div class="kpi-sub">v1: 7.2% · Base: 58.0%</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Diacritic Error Rate ↓</div>
+            <div class="kpi-value">6.1%</div>
+            <div class="kpi-sub">v1: 17.3% · Base: 92.8%</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">UTMOS Naturalness ↑</div>
+            <div class="kpi-value">3.87</div>
+            <div class="kpi-sub">Human GT: 3.82 · WavLM: 0.970</div>
+          </div>
         </div>
         
 
-    <h2>1. Quantitative Hold-Out Results (80 Test Sentences: Before vs. After vs. Human)</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>Metric</th>
-          <th>Baseline: F5TTS_v1_Base (0 steps)</th>
-          <th>Fine-tuned HSB v1 (--no-ema)</th>
-          <th>Human GT (ASR Ceiling)</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr><td>Corpus WER (Whisper HSB) ↓</td><td>110.1%</td><td class='hi'>24.4%</td><td class='muted'>0.4%</td></tr><tr><td>Corpus CER (Whisper HSB) ↓</td><td>58.0%</td><td class='hi'>7.2%</td><td class='muted'>0.1%</td></tr><tr><td>Diacritic Error Rate (10 chars, n=444) ↓</td><td>92.8%</td><td class='hi'>17.3%</td><td class='muted'>0.0%</td></tr><tr><td>UTMOS Naturalness (1–5) ↑</td><td>3.77</td><td class='hi'>3.80</td><td class='muted'>3.82</td></tr><tr><td>Speaker Similarity (WavLM) ↑</td><td>0.947</td><td class='hi'>0.968</td><td class='muted'>1.000</td></tr><tr><td>Real-Time Factor (median, L4) ↓</td><td>0.275</td><td class='hi'>0.277</td><td class='muted'>—</td></tr>
-      </tbody>
-    </table>
+    <h2>1. Quantitative Hold-Out Results (80 Strict Hold-Out Test Sentences)</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Metric</th>
+            <th>Baseline: F5TTS_v1_Base (0 steps)</th>
+            <th>Fine-tuned HSB v1 (1.25 h)</th>
+            <th>Fine-tuned HSB v2 (2.82 h, reinit)</th>
+            <th>Human GT (ASR Ceiling)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Corpus WER (Whisper HSB) ↓</td><td class='num'>110.1%</td><td class='num'>24.4%</td><td class='num hi'>7.9%</td><td class='num muted'>0.4%</td></tr><tr><td>Corpus CER (Whisper HSB) ↓</td><td class='num'>58.0%</td><td class='num'>7.2%</td><td class='num hi'>2.1%</td><td class='num muted'>0.1%</td></tr><tr><td>Diacritic Error Rate (10 chars, n=444) ↓</td><td class='num'>92.8%</td><td class='num'>17.3%</td><td class='num hi'>6.1%</td><td class='num muted'>0.0%</td></tr><tr><td>UTMOS Naturalness (1–5) ↑</td><td class='num'>3.77</td><td class='num'>3.80</td><td class='num hi'>3.87</td><td class='num muted'>3.82</td></tr><tr><td>Speaker Similarity (WavLM) ↑</td><td class='num'>0.947</td><td class='num'>0.968</td><td class='num hi'>0.970</td><td class='num muted'>1.000</td></tr><tr><td>Real-Time Factor (median, L4) ↓</td><td class='num'>0.275</td><td class='num'>0.277</td><td class='num hi'>0.270</td><td class='num muted'>—</td></tr>
+        </tbody>
+      </table>
+    </div>
 
     
         <h2>2. Per-Diacritic Error Rate Breakdown (Hold-Out Test)</h2>
-        <table>
-          <thead>
-            <tr>
-              <th>Diacritic</th>
-              <th>Occurrences (n)</th>
-              <th>Base F5-TTS (0 steps)</th>
-              <th>Fine-tuned HSB v1 (--no-ema)</th>
-              <th>Human GT Ceiling</th>
-            </tr>
-          </thead>
-          <tbody><tr><td><span class='dia'>č</span></td><td>32</td><td>100.0%</td><td class='hi'>9.4%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ć</span></td><td>58</td><td>94.8%</td><td class='hi'>10.3%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ě</span></td><td>91</td><td>89.0%</td><td class='hi'>28.6%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ł</span></td><td>38</td><td>92.1%</td><td class='hi'>15.8%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ń</span></td><td>6</td><td>100.0%</td><td class='hi'>66.7%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ó</span></td><td>37</td><td>91.9%</td><td class='hi'>32.4%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ř</span></td><td>23</td><td>100.0%</td><td class='hi'>13.0%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>š</span></td><td>76</td><td>98.7%</td><td class='hi'>15.8%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ź</span></td><td>38</td><td>79.0%</td><td class='hi'>2.6%</td><td class='muted'>0.0%</td></tr><tr><td><span class='dia'>ž</span></td><td>45</td><td>91.1%</td><td class='hi'>8.9%</td><td class='muted'>0.0%</td></tr></tbody>
-        </table>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Diacritic</th>
+                <th>Occurrences (n)</th>
+                <th>Base F5-TTS (0 steps)</th>
+                <th>HSB v1 (1.25 h)</th>
+                <th>Fine-tuned HSB v2 (2.82 h, reinit)</th>
+                <th>Human GT Ceiling</th>
+              </tr>
+            </thead>
+            <tbody><tr><td><span class='dia'>č</span></td><td class='num'>32</td><td class='num'>100.0%</td><td class='num'>9.4%</td><td class='num hi'>3.1%</td><td class='num muted'>0.0%</td></tr><tr><td><span class='dia'>ć</span></td><td class='num'>58</td><td class='num'>94.8%</td><td class='num'>10.3%</td><td class='num hi'>5.2%</td><td class='num muted'>0.0%</td></tr><tr><td><span class='dia'>ě</span></td><td class='num'>91</td><td class='num'>89.0%</td><td class='num'>28.6%</td><td class='num hi'>5.5%</td><td class='num muted'>0.0%</td></tr><tr><td><span class='dia'>ł</span></td><td class='num'>38</td><td class='num'>92.1%</td><td class='num'>15.8%</td><td class='num hi'>7.9%</td><td class='num muted'>0.0%</td></tr><tr><td><span class='dia'>ń</span></td><td class='num'>6</td><td class='num'>100.0%</td><td class='num'>66.7%</td><td class='num hi'>16.7%</td><td class='num muted'>0.0%</td></tr><tr><td><span class='dia'>ó</span></td><td class='num'>37</td><td class='num'>91.9%</td><td class='num'>32.4%</td><td class='num hi'>8.1%</td><td class='num muted'>0.0%</td></tr><tr><td><span class='dia'>ř</span></td><td class='num'>23</td><td class='num'>100.0%</td><td class='num'>13.0%</td><td class='num hi'>8.7%</td><td class='num muted'>0.0%</td></tr><tr><td><span class='dia'>š</span></td><td class='num'>76</td><td class='num'>98.7%</td><td class='num'>15.8%</td><td class='num hi'>10.5%</td><td class='num muted'>0.0%</td></tr><tr><td><span class='dia'>ź</span></td><td class='num'>38</td><td class='num'>79.0%</td><td class='num'>2.6%</td><td class='num hi'>0.0%</td><td class='num muted'>0.0%</td></tr><tr><td><span class='dia'>ž</span></td><td class='num'>45</td><td class='num'>91.1%</td><td class='num'>8.9%</td><td class='num hi'>2.2%</td><td class='num muted'>0.0%</td></tr></tbody>
+          </table>
+        </div>
         
 
-    <h2>3. Hold-Out Audio Samples (Ground Truth vs. Baseline vs. Fine-Tuned v1)</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>Speaker / ID</th>
-          <th>Upper Sorbian Target Text</th>
-          <th>Ground Truth</th>
-          <th>Base F5-TTS (0 steps)</th>
-          <th>Fine-tuned HSB v1 (--no-ema)</th>
-        </tr>
-      </thead>
-      <tbody>
-        
+    <h2>3. Hold-Out Audio Samples (Ground Truth vs. Baseline vs. Fine-tuned HSB v2 (2.82 h, reinit))</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Speaker / ID</th>
+            <th>Upper Sorbian Target Text</th>
+            <th>Ground Truth</th>
+            <th>Base F5-TTS (0 steps)</th>
+            <th>Fine-tuned HSB v2 (2.82 h, reinit)</th>
+          </tr>
+        </thead>
+        <tbody>
+          
             <tr>
               <td class="id-col">#1<br><code>cyril</code><br><small>uzlslcddwnzp</small></td>
               <td class="text-col">Jutry s<span class="dia">ł</span>u<span class="dia">š</span>achu hi<span class="dia">ž</span>o z dawnych <span class="dia">č</span>asow <span class="dia">č</span><span class="dia">ł</span>owjeskeho <span class="dia">ž</span>iwjenja do najwjet<span class="dia">š</span>ich swjed<span class="dia">ź</span>enjow l<span class="dia">ě</span>ta.</td>
@@ -237,8 +334,32 @@
               <td><audio controls preload="none" src="audio/ft/08_korla_bezfqfckkw.wav"></audio></td>
             </tr>
             
-      </tbody>
-    </table>
+        </tbody>
+      </table>
+    </div>
+
+    
+        <section class="notes-card">
+          <h3>Key Engineering Findings (v1 to v2)</h3>
+          <ul>
+            <li><strong>Pinyin tone embedding collision resolved:</strong> In
+              <code>F5TTS_v1_Base</code>, lowercase <code>ě</code>, <code>ó</code>, and
+              <code>ń</code> were pretrained as Mandarin Pinyin tones and lagged behind other
+              diacritics in v1 (28.6%–66.7% error). Force-reinitializing all target diacritics
+              from Latin phonetic bases (<code>e, o, n, ...</code>) reduced their error rates by
+              4x–5x (<code>ě</code> 5.5%, <code>ó</code> 8.1%, <code>ń</code> 16.7%).</li>
+            <li><strong>Leak-free dataset expansion:</strong> Silero-VAD segmentation paired
+              with <code>whisper-large-v3-turbo-hsb-aug-v2</code> verification (CER &le; 0.08)
+              and strict anti-leakage deduplication expanded training data from 1.25 h to 2.82 h
+              (growing <code>cyril</code> 4.5x) while keeping the 50 validation and 80 test
+              utterances frozen 1:1.</li>
+            <li><strong>Evaluation rigor:</strong> The 0-step baseline reaches UTMOS 3.77 and
+              speaker similarity 0.947 despite producing unintelligible speech (WER 110.1%),
+              demonstrating why target-language round-trip ASR and a human GT ceiling are
+              required alongside acoustic metrics.</li>
+          </ul>
+        </section>
+        
 
     <footer>
       West-Slavic TTS Pipeline (Upper Sorbian F5-TTS)

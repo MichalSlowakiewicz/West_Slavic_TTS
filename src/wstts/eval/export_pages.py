@@ -105,13 +105,17 @@ def render_pages_html(
     base_metrics: dict[str, float | None] | None = None,
     ft_metrics: dict[str, float | None] | None = None,
     gt_metrics: dict[str, float | None] | None = None,
+    v1_metrics: dict[str, float | None] | None = None,
     per_diacritic_rows: Sequence[dict[str, Any]] = (),
     preliminary_notice: bool = True,
+    ft_label: str = "Fine-tuned HSB v2",
 ) -> str:
     """Render a self-contained responsive HTML page for GitHub Pages (`docs/index.html`)."""
     bm = base_metrics or {}
+    v1m = v1_metrics or {}
     fm = ft_metrics or {}
     gm = gt_metrics or {}
+    has_v1 = bool(v1_metrics) and any(v is not None for v in v1m.values())
 
     banner_html = ""
     if preliminary_notice:
@@ -142,74 +146,112 @@ def render_pages_html(
         </div>
         """
 
-    metric_rows = [
-        (
-            "Corpus WER (Whisper HSB) ↓",
-            _fmt_pct(bm.get("wer")),
-            _fmt_pct(fm.get("wer")),
-            _fmt_pct(gm.get("wer")),
-        ),
-        (
-            "Corpus CER (Whisper HSB) ↓",
-            _fmt_pct(bm.get("cer")),
-            _fmt_pct(fm.get("cer")),
-            _fmt_pct(gm.get("cer")),
-        ),
-        (
-            "Diacritic Error Rate (10 chars, n=444) ↓",
-            _fmt_pct(bm.get("der")),
-            _fmt_pct(fm.get("der")),
-            _fmt_pct(gm.get("der")),
-        ),
-        (
-            "UTMOS Naturalness (1–5) ↑",
-            _fmt_num(bm.get("utmos"), 2),
-            _fmt_num(fm.get("utmos"), 2),
-            _fmt_num(gm.get("utmos"), 2),
-        ),
-        (
-            "Speaker Similarity (WavLM) ↑",
-            _fmt_num(bm.get("speaker_similarity"), 3),
-            _fmt_num(fm.get("speaker_similarity"), 3),
-            _fmt_num(gm.get("speaker_similarity"), 3),
-        ),
-        (
-            "Real-Time Factor (median, L4) ↓",
-            _fmt_num(bm.get("rtf"), 3),
-            _fmt_num(fm.get("rtf"), 3),
-            "—",
-        ),
+    kpi_html = ""
+    if not preliminary_notice and fm.get("wer") is not None:
+        v1_wer_note = (
+            f"v1: {_fmt_pct(v1m.get('wer'))} · Base: {_fmt_pct(bm.get('wer'))}"
+            if has_v1
+            else f"Base: {_fmt_pct(bm.get('wer'))}"
+        )
+        v1_cer_note = (
+            f"v1: {_fmt_pct(v1m.get('cer'))} · Base: {_fmt_pct(bm.get('cer'))}"
+            if has_v1
+            else f"Base: {_fmt_pct(bm.get('cer'))}"
+        )
+        v1_der_note = (
+            f"v1: {_fmt_pct(v1m.get('der'))} · Base: {_fmt_pct(bm.get('der'))}"
+            if has_v1
+            else f"Base: {_fmt_pct(bm.get('der'))}"
+        )
+        gt_utmos_note = (
+            f"Human GT: {_fmt_num(gm.get('utmos'), 2)} · "
+            f"WavLM: {_fmt_num(fm.get('speaker_similarity'), 3)}"
+        )
+        kpi_html = f"""
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Corpus WER ↓</div>
+            <div class="kpi-value">{_fmt_pct(fm.get("wer"))}</div>
+            <div class="kpi-sub">{v1_wer_note}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Corpus CER ↓</div>
+            <div class="kpi-value">{_fmt_pct(fm.get("cer"))}</div>
+            <div class="kpi-sub">{v1_cer_note}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Diacritic Error Rate ↓</div>
+            <div class="kpi-value">{_fmt_pct(fm.get("der"))}</div>
+            <div class="kpi-sub">{v1_der_note}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">UTMOS Naturalness ↑</div>
+            <div class="kpi-value">{_fmt_num(fm.get("utmos"), 2)}</div>
+            <div class="kpi-sub">{gt_utmos_note}</div>
+          </div>
+        </div>
+        """
+
+    metric_specs = [
+        ("Corpus WER (Whisper HSB) ↓", "wer", _fmt_pct),
+        ("Corpus CER (Whisper HSB) ↓", "cer", _fmt_pct),
+        ("Diacritic Error Rate (10 chars, n=444) ↓", "der", _fmt_pct),
+        ("UTMOS Naturalness (1–5) ↑", "utmos", lambda v: _fmt_num(v, 2)),
+        ("Speaker Similarity (WavLM) ↑", "speaker_similarity", lambda v: _fmt_num(v, 3)),
+        ("Real-Time Factor (median, L4) ↓", "rtf", lambda v: _fmt_num(v, 3)),
     ]
-    metrics_tbody = "".join(
-        f"<tr><td>{html.escape(label)}</td><td>{base_v}</td>"
-        f"<td class='hi'>{ft_v}</td><td class='muted'>{gt_v}</td></tr>"
-        for label, base_v, ft_v, gt_v in metric_rows
-    )
+    metrics_rows_html: list[str] = []
+    for label, key, fmt in metric_specs:
+        base_v = fmt(bm.get(key))
+        ft_v = fmt(fm.get(key))
+        gt_v = "—" if key == "rtf" else fmt(gm.get(key))
+        if has_v1:
+            v1_v = fmt(v1m.get(key))
+            metrics_rows_html.append(
+                f"<tr><td>{html.escape(label)}</td><td class='num'>{base_v}</td>"
+                f"<td class='num'>{v1_v}</td><td class='num hi'>{ft_v}</td>"
+                f"<td class='num muted'>{gt_v}</td></tr>"
+            )
+        else:
+            metrics_rows_html.append(
+                f"<tr><td>{html.escape(label)}</td><td class='num'>{base_v}</td>"
+                f"<td class='num hi'>{ft_v}</td><td class='num muted'>{gt_v}</td></tr>"
+            )
+    metrics_tbody = "".join(metrics_rows_html)
+    v1_metric_th = "<th>Fine-tuned HSB v1 (1.25 h)</th>" if has_v1 else ""
 
     diacritic_section = ""
     if per_diacritic_rows:
-        dia_rows_html = "".join(
-            f"<tr><td><span class='dia'>{html.escape(str(r['char']))}</span></td>"
-            f"<td>{r['ref_count']}</td>"
-            f"<td>{_fmt_pct(r.get('base_er'))}</td>"
-            f"<td class='hi'>{_fmt_pct(r.get('ft_er'))}</td>"
-            f"<td class='muted'>{_fmt_pct(r.get('gt_er'))}</td></tr>"
-            for r in per_diacritic_rows
-        )
+        has_v1_dia = any(r.get("v1_er") is not None for r in per_diacritic_rows)
+        dia_rows_list: list[str] = []
+        for r in per_diacritic_rows:
+            v1_td = f"<td class='num'>{_fmt_pct(r.get('v1_er'))}</td>" if has_v1_dia else ""
+            dia_rows_list.append(
+                f"<tr><td><span class='dia'>{html.escape(str(r['char']))}</span></td>"
+                f"<td class='num'>{r['ref_count']}</td>"
+                f"<td class='num'>{_fmt_pct(r.get('base_er'))}</td>"
+                f"{v1_td}"
+                f"<td class='num hi'>{_fmt_pct(r.get('ft_er'))}</td>"
+                f"<td class='num muted'>{_fmt_pct(r.get('gt_er'))}</td></tr>"
+            )
+        v1_dia_th = "<th>HSB v1 (1.25 h)</th>" if has_v1_dia else ""
         diacritic_section = f"""
         <h2>2. Per-Diacritic Error Rate Breakdown (Hold-Out Test)</h2>
-        <table>
-          <thead>
-            <tr>
-              <th>Diacritic</th>
-              <th>Occurrences (n)</th>
-              <th>Base F5-TTS (0 steps)</th>
-              <th>Fine-tuned HSB v1 (--no-ema)</th>
-              <th>Human GT Ceiling</th>
-            </tr>
-          </thead>
-          <tbody>{dia_rows_html}</tbody>
-        </table>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Diacritic</th>
+                <th>Occurrences (n)</th>
+                <th>Base F5-TTS (0 steps)</th>
+                {v1_dia_th}
+                <th>{html.escape(ft_label)}</th>
+                <th>Human GT Ceiling</th>
+              </tr>
+            </thead>
+            <tbody>{"".join(dia_rows_list)}</tbody>
+          </table>
+        </div>
         """
 
     sample_rows: list[str] = []
@@ -230,6 +272,30 @@ def render_pages_html(
         )
 
     sec_num = "3" if per_diacritic_rows else "2"
+    notes_html = ""
+    if not preliminary_notice:
+        notes_html = """
+        <section class="notes-card">
+          <h3>Key Engineering Findings (v1 to v2)</h3>
+          <ul>
+            <li><strong>Pinyin tone embedding collision resolved:</strong> In
+              <code>F5TTS_v1_Base</code>, lowercase <code>ě</code>, <code>ó</code>, and
+              <code>ń</code> were pretrained as Mandarin Pinyin tones and lagged behind other
+              diacritics in v1 (28.6%–66.7% error). Force-reinitializing all target diacritics
+              from Latin phonetic bases (<code>e, o, n, ...</code>) reduced their error rates by
+              4x–5x (<code>ě</code> 5.5%, <code>ó</code> 8.1%, <code>ń</code> 16.7%).</li>
+            <li><strong>Leak-free dataset expansion:</strong> Silero-VAD segmentation paired
+              with <code>whisper-large-v3-turbo-hsb-aug-v2</code> verification (CER &le; 0.08)
+              and strict anti-leakage deduplication expanded training data from 1.25 h to 2.82 h
+              (growing <code>cyril</code> 4.5x) while keeping the 50 validation and 80 test
+              utterances frozen 1:1.</li>
+            <li><strong>Evaluation rigor:</strong> The 0-step baseline reaches UTMOS 3.77 and
+              speaker similarity 0.947 despite producing unintelligible speech (WER 110.1%),
+              demonstrating why target-language round-trip ASR and a human GT ceiling are
+              required alongside acoustic metrics.</li>
+          </ul>
+        </section>
+        """
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -239,29 +305,86 @@ def render_pages_html(
   <title>{html.escape(title)}</title>
   <style>
     :root {{
-      --bg: #0b1120;
-      --surface: #111827;
-      --card: #1e293b;
-      --border: #334155;
-      --text: #f8fafc;
+      --bg: #090e1a;
+      --surface: #0f172a;
+      --card: #162033;
+      --border: #243247;
+      --text: #f1f5f9;
       --muted: #94a3b8;
       --accent: #38bdf8;
       --good: #34d399;
-      --dia-bg: #1e3a5f;
+      --dia-bg: rgba(56, 189, 248, 0.14);
     }}
     * {{ box-sizing: border-box; }}
     body {{
       margin: 0;
-      padding: 32px 20px 64px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
+      padding: 40px 20px 72px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background: radial-gradient(circle at top, #111c33 0%, var(--bg) 52%);
       color: var(--text);
-      line-height: 1.55;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
     }}
     .container {{ max-width: 1180px; margin: 0 auto; }}
-    h1 {{ margin: 0 0 8px; font-size: 1.9rem; letter-spacing: -0.02em; }}
-    h2 {{ margin: 32px 0 12px; font-size: 1.25rem; color: var(--accent); }}
-    .subtitle {{ color: var(--muted); margin: 0 0 20px; font-size: 0.96rem; }}
+    header {{
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 22px;
+      margin-bottom: 26px;
+    }}
+    .eyebrow {{
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--accent);
+      font-weight: 600;
+      margin-bottom: 8px;
+    }}
+    h1 {{
+      margin: 0 0 8px;
+      font-size: 2rem;
+      letter-spacing: -0.025em;
+      font-weight: 700;
+    }}
+    h2 {{
+      margin: 36px 0 14px;
+      font-size: 1.15rem;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: -0.01em;
+    }}
+    .subtitle {{ color: var(--muted); margin: 0; font-size: 0.94rem; }}
+    .kpi-grid {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin: 0 0 28px;
+    }}
+    .kpi-card {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }}
+    .kpi-label {{
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }}
+    .kpi-value {{
+      font-size: 1.7rem;
+      font-weight: 700;
+      color: var(--good);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.2;
+    }}
+    .kpi-sub {{
+      margin-top: 6px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }}
     .notice {{
       background: #451a03;
       border: 1px solid #d97706;
@@ -271,8 +394,8 @@ def render_pages_html(
       font-size: 0.92rem;
     }}
     .notice-title {{
-      font-size: 1.05rem;
-      font-weight: 800;
+      font-size: 1.02rem;
+      font-weight: 700;
       color: #fcd34d;
       margin-bottom: 8px;
       letter-spacing: 0.02em;
@@ -280,39 +403,46 @@ def render_pages_html(
     .notice p {{ margin: 0 0 8px; }}
     .notice ul {{ margin: 6px 0 0; padding-left: 20px; }}
     .notice li {{ margin-bottom: 4px; }}
+    .table-wrap {{
+      width: 100%;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+    }}
     table {{
       width: 100%;
       border-collapse: collapse;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      overflow: hidden;
       font-size: 0.9rem;
     }}
     th, td {{
       padding: 12px 14px;
       border-bottom: 1px solid var(--border);
       text-align: left;
-      vertical-align: top;
+      vertical-align: middle;
     }}
+    tbody tr:last-child td {{ border-bottom: none; }}
+    tbody tr:hover {{ background: rgba(255, 255, 255, 0.02); }}
     th {{
       background: var(--card);
       color: var(--muted);
-      font-size: 0.78rem;
+      font-size: 0.75rem;
       text-transform: uppercase;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.05em;
+      font-weight: 600;
     }}
+    .num {{ font-variant-numeric: tabular-nums; }}
     .hi {{ color: var(--good); font-weight: 700; }}
     .muted {{ color: var(--muted); }}
     .dia {{
       background: var(--dia-bg);
       color: #7dd3fc;
-      padding: 0 3px;
-      border-radius: 3px;
+      padding: 1px 4px;
+      border-radius: 4px;
       font-weight: 600;
     }}
-    .id-col {{ width: 115px; color: var(--muted); }}
-    .text-col {{ min-width: 240px; }}
+    .id-col {{ width: 112px; color: var(--muted); vertical-align: top; }}
+    .text-col {{ min-width: 250px; vertical-align: top; }}
     audio {{ width: 205px; height: 34px; }}
     .pending-pill {{
       display: inline-block;
@@ -322,53 +452,90 @@ def render_pages_html(
       border-radius: 6px;
       padding: 5px 10px;
     }}
-    code {{ color: #7dd3fc; }}
+    .notes-card {{
+      margin-top: 32px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px 24px;
+      font-size: 0.92rem;
+    }}
+    .notes-card h3 {{
+      margin: 0 0 10px;
+      font-size: 1rem;
+      color: var(--accent);
+    }}
+    .notes-card ul {{ margin: 0; padding-left: 20px; color: #cbd5e1; }}
+    .notes-card li {{ margin-bottom: 8px; }}
+    .notes-card li:last-child {{ margin-bottom: 0; }}
+    code {{
+      color: #7dd3fc;
+      background: rgba(56, 189, 248, 0.08);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 0.86em;
+    }}
     footer {{
-      margin-top: 40px;
+      margin-top: 44px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
       color: var(--muted);
-      font-size: 0.85rem;
+      font-size: 0.84rem;
       text-align: center;
     }}
   </style>
 </head>
 <body>
   <div class="container">
-    <h1>{html.escape(title)}</h1>
-    <p class="subtitle">{html.escape(subtitle)}</p>
+    <header>
+      <div class="eyebrow">Low-Resource Speech Synthesis · Upper Sorbian (hsb)</div>
+      <h1>{html.escape(title)}</h1>
+      <p class="subtitle">{html.escape(subtitle)}</p>
+    </header>
     {banner_html}
+    {kpi_html}
 
-    <h2>1. Quantitative Hold-Out Results (80 Test Sentences: Before vs. After vs. Human)</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>Metric</th>
-          <th>Baseline: F5TTS_v1_Base (0 steps)</th>
-          <th>Fine-tuned HSB v1 (--no-ema)</th>
-          <th>Human GT (ASR Ceiling)</th>
-        </tr>
-      </thead>
-      <tbody>
-        {metrics_tbody}
-      </tbody>
-    </table>
+    <h2>1. Quantitative Hold-Out Results (80 Strict Hold-Out Test Sentences)</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Metric</th>
+            <th>Baseline: F5TTS_v1_Base (0 steps)</th>
+            {v1_metric_th}
+            <th>{html.escape(ft_label)}</th>
+            <th>Human GT (ASR Ceiling)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {metrics_tbody}
+        </tbody>
+      </table>
+    </div>
 
     {diacritic_section}
 
-    <h2>{sec_num}. Hold-Out Audio Samples (Ground Truth vs. Baseline vs. Fine-Tuned v1)</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>Speaker / ID</th>
-          <th>Upper Sorbian Target Text</th>
-          <th>Ground Truth</th>
-          <th>Base F5-TTS (0 steps)</th>
-          <th>Fine-tuned HSB v1 (--no-ema)</th>
-        </tr>
-      </thead>
-      <tbody>
-        {"".join(sample_rows)}
-      </tbody>
-    </table>
+    <h2>
+      {sec_num}. Hold-Out Audio Samples (Ground Truth vs. Baseline vs. {html.escape(ft_label)})
+    </h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Speaker / ID</th>
+            <th>Upper Sorbian Target Text</th>
+            <th>Ground Truth</th>
+            <th>Base F5-TTS (0 steps)</th>
+            <th>{html.escape(ft_label)}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {"".join(sample_rows)}
+        </tbody>
+      </table>
+    </div>
+
+    {notes_html}
 
     <footer>
       West-Slavic TTS Pipeline (Upper Sorbian F5-TTS)
@@ -410,6 +577,7 @@ def _extract_per_diacritic_table(
     base_asr: Path | None,
     ft_asr: Path | None,
     gt_asr: Path | None,
+    v1_asr: Path | None = None,
 ) -> list[dict[str, Any]]:
     def _load(p: Path | None) -> dict[str, Any]:
         if p is not None and p.is_file():
@@ -418,6 +586,7 @@ def _extract_per_diacritic_table(
         return {}
 
     b_map = _load(base_asr)
+    v1_map = _load(v1_asr)
     f_map = _load(ft_asr)
     g_map = _load(gt_asr)
     if not b_map and not f_map:
@@ -432,6 +601,7 @@ def _extract_per_diacritic_table(
                 "char": dl,
                 "ref_count": ref_n,
                 "base_er": b_map.get(dl, {}).get("error_rate"),
+                "v1_er": v1_map.get(dl, {}).get("error_rate"),
                 "ft_er": f_map.get(dl, {}).get("error_rate"),
                 "gt_er": g_map.get(dl, {}).get("error_rate"),
             }
@@ -462,6 +632,8 @@ def export_github_pages(
     ft_synth_dir: str | Path | None = None,
     base_asr_json: str | Path | None = None,
     base_acoustic_json: str | Path | None = None,
+    v1_asr_json: str | Path | None = None,
+    v1_acoustic_json: str | Path | None = None,
     ft_asr_json: str | Path | None = None,
     ft_acoustic_json: str | Path | None = None,
     gt_asr_json: str | Path | None = None,
@@ -469,6 +641,7 @@ def export_github_pages(
     num_samples: int = 8,
     placeholder: bool = False,
     preliminary_notice: bool = True,
+    ft_label: str = "Fine-tuned HSB v2",
 ) -> Path:
     """Export `docs/index.html` and optional showcase WAVs (`docs/audio/{gt,base,ft}/`)."""
     docs_root = Path(output_dir)
@@ -527,11 +700,17 @@ def export_github_pages(
         )
 
     base_asr_p = Path(base_asr_json) if base_asr_json else None
+    v1_asr_p = Path(v1_asr_json) if v1_asr_json else None
     ft_asr_p = Path(ft_asr_json) if ft_asr_json else None
     gt_asr_p = Path(gt_asr_json) if gt_asr_json else None
 
     base_metrics = _extract_summary_metrics(
         base_asr_p, Path(base_acoustic_json) if base_acoustic_json else None
+    )
+    v1_metrics = (
+        _extract_summary_metrics(v1_asr_p, Path(v1_acoustic_json) if v1_acoustic_json else None)
+        if v1_asr_p or v1_acoustic_json
+        else None
     )
     ft_metrics = _extract_summary_metrics(
         ft_asr_p, Path(ft_acoustic_json) if ft_acoustic_json else None
@@ -540,22 +719,24 @@ def export_github_pages(
         gt_asr_p, Path(gt_acoustic_json) if gt_acoustic_json else None
     )
     per_dia = _extract_per_diacritic_table(
-        cfg.text.target_diacritics, base_asr_p, ft_asr_p, gt_asr_p
+        cfg.text.target_diacritics, base_asr_p, ft_asr_p, gt_asr_p, v1_asr=v1_asr_p
     )
 
     html_doc = render_pages_html(
         title=f"West-Slavic F5-TTS — Audio Showcase ({cfg.text.language.upper()})",
         subtitle=(
             f"Experiment: {cfg.experiment_name} · Base: {cfg.model.base_model_name} · "
-            "Extended vocab with phonetic embedding initialization"
+            "Phonetic diacritic reinitialization & leak-free 24 kHz hold-out evaluation"
         ),
         samples=samples,
         target_diacritics=cfg.text.target_diacritics,
         base_metrics=base_metrics,
+        v1_metrics=v1_metrics,
         ft_metrics=ft_metrics,
         gt_metrics=gt_metrics,
         per_diacritic_rows=per_dia,
         preliminary_notice=preliminary_notice,
+        ft_label=ft_label,
     )
     index_path = docs_root / "index.html"
     index_path.write_text(html_doc, encoding="utf-8")
@@ -580,10 +761,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ft-synth-dir", default=None, help="Fine-tuned F5-TTS WAV directory")
     parser.add_argument("--base-asr-json", default=None)
     parser.add_argument("--base-acoustic-json", default=None)
+    parser.add_argument("--v1-asr-json", default=None)
+    parser.add_argument("--v1-acoustic-json", default=None)
     parser.add_argument("--ft-asr-json", default=None)
     parser.add_argument("--ft-acoustic-json", default=None)
     parser.add_argument("--gt-asr-json", default=None)
     parser.add_argument("--gt-acoustic-json", default=None)
+    parser.add_argument("--ft-label", default="Fine-tuned HSB v2")
     parser.add_argument("--num-samples", type=int, default=8)
     parser.add_argument("--placeholder", action="store_true")
     parser.add_argument("--final", action="store_true", help="Hide preliminary results banner.")
@@ -599,6 +783,8 @@ def main(argv: list[str] | None = None) -> int:
         ft_synth_dir=args.ft_synth_dir,
         base_asr_json=args.base_asr_json,
         base_acoustic_json=args.base_acoustic_json,
+        v1_asr_json=args.v1_asr_json,
+        v1_acoustic_json=args.v1_acoustic_json,
         ft_asr_json=args.ft_asr_json,
         ft_acoustic_json=args.ft_acoustic_json,
         gt_asr_json=args.gt_asr_json,
@@ -606,6 +792,7 @@ def main(argv: list[str] | None = None) -> int:
         num_samples=args.num_samples,
         placeholder=args.placeholder,
         preliminary_notice=not args.final,
+        ft_label=args.ft_label,
     )
     print(f"Exported GitHub Pages showcase: {index_path}")
     return 0
